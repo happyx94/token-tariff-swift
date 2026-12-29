@@ -1,0 +1,94 @@
+# token-tariff-swift
+
+[![CI](https://github.com/happyx94/token-tariff-swift/actions/workflows/ci.yml/badge.svg)](https://github.com/happyx94/token-tariff-swift/actions/workflows/ci.yml)
+
+What did that LLM call cost? Price token usage in Swift with live [models.dev](https://models.dev) data.
+
+Usage trackers and chat apps end up writing the same code: fetch a price list, map whatever model id the API
+returned to an entry in it, then work out which tokens were cached, which were reasoning and which were audio,
+each spelled differently per provider. `TokenTariff` does that part. It has no dependencies beyond Foundation.
+
+Swift port of the [token-tariff](https://www.npmjs.com/package/token-tariff) npm package, with the same lookup
+and cost rules.
+
+```swift
+.package(url: "https://github.com/happyx94/token-tariff-swift", from: "0.1.0")
+```
+
+Then add `TokenTariff` to your target. Swift 6.0 or later, macOS 13, iOS 16, tvOS 16, watchOS 9, visionOS 1, Linux
+or Android.
+
+## Price a call
+
+```swift
+import TokenTariff
+
+let cache = FileManager.default.urls(for: .cachesDirectory, in: .userDomainMask)[0]
+    .appendingPathComponent("models-dev.json")
+let catalog = try await ModelsDev.load(cacheFile: cache).catalog
+
+// The `usage` object from the API response, as raw JSON bytes.
+let usage = try TokenBuckets(usageJSON: usageData)
+
+if let cost = catalog.cost(model: "anthropic/claude-haiku-4.5", usage: usage) {
+    // 50 input, 200 output and 5,000 cached tokens:
+    print(cost.totalUSD ?? 0)        // 0.00155
+    print(cost.cacheReadUSD ?? 0)    // 0.0005
+}
+```
+
+On Android or Linux pass any writable path as `cacheFile`. `load` keeps a copy of the models.dev data for a day (change it with `maxAge`). When a refresh fails it returns the
+old copy with `isStale` set, so an app keeps working offline. Use `ModelsDev.fetch()` for no cache, or
+`Catalog(modelsDevJSON:)` with data you got some other way.
+
+## Usage shapes
+
+`TokenBuckets(usageJSON:)` reads these and splits them into input, output, reasoning, cache read, cache write
+(with 1h and 12h parts) and audio, so nothing is counted twice:
+
+| Source | Fields |
+| --- | --- |
+| OpenAI chat completions, DeepSeek, OpenRouter, Groq, Mistral | `prompt_tokens`, `prompt_tokens_details`, `completion_tokens_details` |
+| OpenAI responses | `input_tokens_details.cached_tokens`, `output_tokens_details.reasoning_tokens` |
+| OpenAI Realtime and transcription | `input_token_details`, `output_token_details` |
+| Anthropic | `cache_read_input_tokens`, `cache_creation_input_tokens`, `cache_creation.ephemeral_1h_input_tokens` |
+| Gemini and Vertex | `promptTokenCount`, `thoughtsTokenCount`, `cachedContentTokenCount`, modality details |
+| Bedrock Converse | `inputTokens`, `cacheReadInputTokens`, `cacheDetails` |
+
+You can also build one yourself: `TokenBuckets(input: 1200, output: 300, cacheRead: 5000)`. Buckets add with `+`.
+
+## Model ids
+
+`catalog.model(_:)` accepts `provider:model`, `provider/model`, bare ids (`gpt-4o` finds OpenAI's, not a
+reseller's), dated ids (`claude-haiku-4-5-20251001`), dots or dashes in versions (`claude-haiku-4.5`), Gemini's
+`models/` prefix, OpenRouter suffixes (`:nitro`, `:floor`, `:exacto`, `:online`) and Vercel AI Gateway ids. It
+returns nil when it can't find the model. A provider-qualified id the provider doesn't list (`azure:gpt-4o`) falls
+back to the first-party entry for the same model; use `catalog.model(provider:model:)` when you want only that
+provider.
+
+## How costs are worked out
+
+- Prices are USD per million tokens, from models.dev.
+- Reasoning tokens use the output price unless the model lists a reasoning price.
+- Cache reads and writes use the input price when no cache price is listed.
+- 1h cache writes (Anthropic) cost 2x input and 12h writes (OpenAI) 2.5x input, unless set in `Pricing`.
+- Long-context tiers (like GPT-5.6 above 272K) price the whole call once the prompt passes the threshold.
+- Audio uses the audio price when listed. Audio counts are part of input and output, not added to them.
+- A field is nil when its price is unknown, and `totalUSD` sums what could be priced.
+
+## Context window
+
+```swift
+let model = catalog.model("openai:gpt-4o")!
+model.remainingContext(usage, reserveOutput: 4096)   // tokens left for the prompt
+model.shouldCompact(usage, threshold: 0.8)           // time to trim history?
+```
+
+## Notes
+
+Not affiliated with models.dev or any model provider. Prices change; check your bill. Data comes from
+[models.dev](https://github.com/anomalyco/models.dev) (MIT).
+
+## License
+
+Apache-2.0. Copyright 2026 Lu Labs (happyx94).
