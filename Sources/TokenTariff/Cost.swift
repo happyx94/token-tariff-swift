@@ -1,0 +1,127 @@
+/// What a call cost, in USD.
+///
+/// A field is nil when its tokens have no price. `inputUSD` and `outputUSD` include the audio;
+/// `inputAudioUSD` and `outputAudioUSD` say how much of them it was.
+public struct Cost: Sendable, Equatable, Codable {
+    public var inputUSD: Double?
+    public var outputUSD: Double?
+    public var reasoningUSD: Double?
+    public var cacheReadUSD: Double?
+    public var cacheWriteUSD: Double?
+    public var inputAudioUSD: Double?
+    public var outputAudioUSD: Double?
+    /// The sum of the priced parts, or nil when nothing could be priced.
+    public var totalUSD: Double?
+
+    public init(
+        inputUSD: Double? = nil, outputUSD: Double? = nil, reasoningUSD: Double? = nil, cacheReadUSD: Double? = nil,
+        cacheWriteUSD: Double? = nil, inputAudioUSD: Double? = nil, outputAudioUSD: Double? = nil, totalUSD: Double? = nil
+    ) {
+        self.inputUSD = inputUSD
+        self.outputUSD = outputUSD
+        self.reasoningUSD = reasoningUSD
+        self.cacheReadUSD = cacheReadUSD
+        self.cacheWriteUSD = cacheWriteUSD
+        self.inputAudioUSD = inputAudioUSD
+        self.outputAudioUSD = outputAudioUSD
+        self.totalUSD = totalUSD
+    }
+}
+
+extension Pricing {
+    /// The cost of `usage` at these prices.
+    ///
+    /// - Reasoning tokens use the output price unless a reasoning price is listed.
+    /// - Cache reads and writes use the input price when no cache price is listed.
+    /// - Anthropic 1h cache writes cost 2x input and OpenAI 12h writes 2.5x (input when no write price is listed),
+    ///   unless `cacheWrite1h` / `cacheWrite12h` are set.
+    /// - A long-context tier applies to the whole call once prompt tokens pass its threshold.
+    /// - Audio uses the audio prices when listed, else the text prices. Under a tier with no audio price,
+    ///   audio is never priced below that tier's text price.
+    public func cost(_ usage: TokenBuckets) -> Cost {
+        let b = usage
+        let prompt = b.promptTokens
+        let t = tiers.filter { prompt > $0.above }.max { $0.above < $1.above }
+        let input = t?.input ?? self.input
+        let output = t?.output ?? self.output
+        let reasoningRate = t?.reasoning ?? reasoning ?? output
+        let cacheReadRate = t?.cacheRead ?? cacheRead ?? input
+        let cacheWriteRate = t?.cacheWrite ?? cacheWrite ?? input
+        let write1hRate = t?.cacheWrite1h ?? cacheWrite1h ?? input.map { $0 * 2 }
+        // Models before GPT-5.6 list no write price and have no extra write charge.
+        let listsWrite = (t?.cacheWrite ?? cacheWrite) != nil
+        let write12hRate = t?.cacheWrite12h ?? cacheWrite12h ?? (listsWrite ? input.map { $0 * 2.5 } : input)
+        let inputAudioRate: Double?
+        let outputAudioRate: Double?
+        if let t {
+            inputAudioRate = t.inputAudio ?? Self.maxOf(inputAudio, t.input) ?? input
+            outputAudioRate = t.outputAudio ?? Self.maxOf(outputAudio, t.output) ?? output
+        } else {
+            inputAudioRate = inputAudio ?? input
+            outputAudioRate = outputAudio ?? output
+        }
+
+        func part(_ tokens: Int, _ rate: Double?) -> Double? {
+            guard let rate else { return nil }
+            return Double(tokens) * rate / 1_000_000
+        }
+        let inputAudioUSD = b.inputAudio > 0 ? part(b.inputAudio, inputAudioRate) : nil
+        let outputAudioUSD = b.outputAudio > 0 ? part(b.outputAudio, outputAudioRate) : nil
+        // Audio is part of input and output: the rest is billed at the text price.
+        func mixed(_ tokens: Int, _ audio: Int, _ rate: Double?, _ audioUSD: Double?) -> Double? {
+            if audio == 0 { return part(tokens, rate) }
+            let text = tokens - audio
+            guard let audioUSD else { return nil }
+            if text <= 0 { return audioUSD }
+            guard let textUSD = part(text, rate) else { return nil }
+            return audioUSD + textUSD
+        }
+
+        var c = Cost(
+            inputUSD: mixed(b.input, b.inputAudio, input, inputAudioUSD),
+            outputUSD: mixed(b.output, b.outputAudio, output, outputAudioUSD),
+            reasoningUSD: part(b.reasoning, reasoningRate),
+            cacheReadUSD: part(b.cacheRead, cacheReadRate),
+            cacheWriteUSD: Self.writeCost(b, cacheWriteRate, write1hRate, write12hRate)
+        )
+        let parts = [c.inputUSD, c.outputUSD, c.reasoningUSD, c.cacheReadUSD, c.cacheWriteUSD].compactMap { $0 }
+        c.totalUSD = parts.isEmpty ? nil : parts.reduce(0, +)
+        if c.inputUSD != nil { c.inputAudioUSD = inputAudioUSD }
+        if c.outputUSD != nil { c.outputAudioUSD = outputAudioUSD }
+        return c
+    }
+
+    private static func maxOf(_ a: Double?, _ b: Double?) -> Double? {
+        guard let a else { return b }
+        guard let b else { return a }
+        return Swift.max(a, b)
+    }
+
+    private static func writeCost(_ b: TokenBuckets, _ short: Double?, _ oneHour: Double?, _ twelveHours: Double?) -> Double? {
+        if short == nil && b.cacheWrite1h == 0 && b.cacheWrite12h == 0 { return nil }
+        var usd = 0.0
+        for (tokens, rate) in [
+            (Swift.max(0, b.cacheWrite - b.cacheWrite1h - b.cacheWrite12h), short),
+            (b.cacheWrite1h, oneHour ?? short),
+            (b.cacheWrite12h, twelveHours ?? short),
+        ] where tokens > 0 {
+            guard let rate else { return nil }
+            usd += Double(tokens) * rate / 1_000_000
+        }
+        return usd
+    }
+}
+
+extension ModelInfo {
+    /// The cost of `usage`, or nil when the model has no prices.
+    public func cost(_ usage: TokenBuckets) -> Cost? {
+        pricing?.cost(usage)
+    }
+}
+
+extension Catalog {
+    /// The cost of `usage` on a model, or nil when the model is unknown or has no prices.
+    public func cost(model id: String, usage: TokenBuckets) -> Cost? {
+        model(id)?.cost(usage)
+    }
+}

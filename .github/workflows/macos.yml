@@ -1,13 +1,36 @@
 name: macOS run
+run-name: macOS run ${{ inputs.caller }}
 
+# Started by macos-gate.yml, which waits for it and tries again when GitHub has no
+# macOS runner. Start that one by hand, not this, so a missing runner doesn't fail a run.
 on:
   workflow_dispatch:
+    inputs:
+      caller:
+        description: Set by macos-gate.yml
+        required: false
+        default: manual
 
 permissions:
   contents: read
 
 jobs:
-  stub:
-    runs-on: ubuntu-latest
+  macos:
+    name: macOS
+    runs-on: macos-15-intel
+    timeout-minutes: 20
     steps:
-      - run: echo "Set up in the first release commit."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Test
+        shell: bash
+        run: swift test 2>&1 | tee test.log; test ${PIPESTATUS[0]} -eq 0
+      - name: Check the tests ran
+        shell: bash
+        run: |
+          for suite in CatalogTests UsageTests CostTests ContextTests FetchTests; do
+            grep -q "Test Suite '$suite' passed" test.log || { echo "$suite did not run"; exit 1; }
+          done
+      - name: Build for iOS
+        run: xcodebuild -scheme TokenTariff -destination generic/platform=iOS build CODE_SIGNING_ALLOWED=NO

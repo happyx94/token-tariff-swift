@@ -1,13 +1,127 @@
 name: CI
 
 on:
+  push:
+    branches: [main]
+  pull_request:
   workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
-  stub:
+  linux:
+    name: Linux (Swift ${{ matrix.swift }})
     runs-on: ubuntu-latest
+    timeout-minutes: 20
+    container: swift:${{ matrix.swift }}
+    strategy:
+      fail-fast: false
+      matrix:
+        swift: ["6.0", "6.4"]
     steps:
-      - run: echo "Set up in the first release commit."
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build (release)
+        run: swift build -c release -Xswiftc -warnings-as-errors
+      - name: Test
+        shell: bash
+        run: swift test 2>&1 | tee test.log; test ${PIPESTATUS[0]} -eq 0
+      - name: Check the tests ran
+        shell: bash
+        run: |
+          for suite in CatalogTests UsageTests CostTests ContextTests FetchTests; do
+            grep -q "Test Suite '$suite' passed" test.log || { echo "$suite did not run"; exit 1; }
+          done
+
+  docs:
+    name: Docs (DocC, warnings as errors)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    # Newer DocC catches more, and Swift Package Index builds docs with a recent toolchain.
+    container: swift:6.4
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # The plugin is added only here so the package itself stays dependency free.
+      - name: Add swift-docc-plugin
+        run: swift package add-dependency https://github.com/swiftlang/swift-docc-plugin --up-to-next-minor-from 1.4.0
+      - name: Build docs
+        run: swift package generate-documentation --target TokenTariff --warnings-as-errors
+
+  android:
+    name: Android (build)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    env:
+      SWIFT: "6.4.4"
+      TOOLCHAIN_SHA256: d43c5cd756284117b617ffc7a2bfa262073c2777eb13c26ef5f2fc68b6e28ef6
+      SDK_SHA256: 02cbb6152920de71709c135d21e4b6797ee136825f834ed68396246f4a20f770
+      API_LEVEL: 28
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Swift toolchain and Android SDK
+        shell: bash
+        run: |
+          base=https://download.swift.org/swift-$SWIFT-release
+          curl -sSfL -o "$RUNNER_TEMP/tc.tar.gz" "$base/ubuntu2404/swift-$SWIFT-RELEASE/swift-$SWIFT-RELEASE-ubuntu24.04.tar.gz"
+          echo "$TOOLCHAIN_SHA256  $RUNNER_TEMP/tc.tar.gz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/tc.tar.gz" -C "$RUNNER_TEMP" && rm "$RUNNER_TEMP/tc.tar.gz"
+          bin="$RUNNER_TEMP/swift-$SWIFT-RELEASE-ubuntu24.04/usr/bin"
+          echo "$bin" >> "$GITHUB_PATH"
+          sdks="$RUNNER_TEMP/swift-sdks"
+          mkdir -p "$sdks"
+          echo "SWIFT_SDKS=$sdks" >> "$GITHUB_ENV"
+          "$bin/swift" sdk install "$base/android-sdk/swift-$SWIFT-RELEASE/swift-$SWIFT-RELEASE_android.artifactbundle.tar.gz" \
+            --checksum "$SDK_SHA256" --swift-sdks-path "$sdks"
+          ndk="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
+          v=$(sed -n 's/^Pkg.Revision *= *//p' "$ndk/source.properties")
+          echo "NDK $v at $ndk"
+          [ "${v%%.*}" -ge 27 ] || { echo "NDK $v is too old, need r27 or newer"; exit 1; }
+          echo "ANDROID_NDK_HOME=$ndk" >> "$GITHUB_ENV"
+          ANDROID_NDK_HOME="$ndk" bash "$sdks/swift-$SWIFT-RELEASE_android.artifactbundle/swift-android/scripts/setup-android-sdk.sh"
+      - name: Build library for arm64 (warnings as errors)
+        run: |
+          swift --version
+          swift build --swift-sdks-path "$SWIFT_SDKS" --swift-sdk aarch64-unknown-linux-android$API_LEVEL -Xswiftc -warnings-as-errors
+      - name: Build tests for the x86_64 emulator
+        shell: bash
+        env:
+          TEST_ENV: ""
+          PORTS: ""
+        run: |
+          triple=x86_64-unknown-linux-android$API_LEVEL
+          swift build --build-tests --swift-sdks-path "$SWIFT_SDKS" --swift-sdk $triple -Xswiftc -warnings-as-errors
+          bin=$(swift build --build-tests --swift-sdks-path "$SWIFT_SDKS" --swift-sdk $triple --show-bin-path)
+          sdk="$SWIFT_SDKS/swift-$SWIFT-RELEASE_android.artifactbundle/swift-android"
+          pack="$RUNNER_TEMP/android-tests"
+          mkdir -p "$pack"
+          shopt -s nullglob
+          runners=("$bin"/*-test-runner)
+          (( ${#runners[@]} )) || { echo "no test runners in $bin"; exit 1; }
+          echo "${#runners[@]}" > "$RUNNER_TEMP/runner-count"
+          cp -a "${runners[@]}" "$pack"
+          # Test bundles, resource bundles, the Swift runtime and libc++.
+          for f in "$bin"/*.so "$bin"/*.resources "$bin"/*.bundle "$sdk"/swift-resources/usr/lib/swift-x86_64/android/lib*.so \
+            "$sdk"/ndk-sysroot/usr/lib/x86_64-linux-android/libc++_shared.so; do
+            cp -a "$f" "$pack"
+          done
+          ls -l "$pack"
+          {
+            echo 'set -e'
+            for p in $PORTS; do echo "adb reverse tcp:$p tcp:$p"; done
+            echo "adb push '$pack' /data/local/tmp/ > /dev/null"
+            for r in "${runners[@]}"; do
+              # TEST_ENV goes inside single quotes, so its values must not contain one.
+              echo "adb shell 'cd /data/local/tmp/android-tests && $TEST_ENV ./$(basename "$r")'"
+            done
+          } > "$RUNNER_TEMP/run-android-tests.sh"
+          cat "$RUNNER_TEMP/run-android-tests.sh"
