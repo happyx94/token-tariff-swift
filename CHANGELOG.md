@@ -1,5 +1,14 @@
 # Changelog
 
+## 0.3.2
+
+- Fix: batch cache reads on some Gemini models were halved, but Google bills them at the standard cache price there.
+  Google's pricing page lists the batch cache price as the same as standard for `gemini-3.1-pro-preview` (and
+  `-customtools`), `gemini-3-flash-preview` and `gemini-2.5-flash-lite`, and Google's batch docs say the two discounts
+  don't stack on Gemini 2.x. `gemini-pro-latest` follows 3.1 Pro Preview. Those now keep the full cache price in a
+  batch; input, output and audio are still halved. A model with no cache price listed still gets half the input price
+  for cache reads. Same rule as token-tariff 0.11.3.
+
 ## 0.3.1
 
 - Fix: a bare Vertex snapshot id (`claude-sonnet-4-6@20260101`) with `batch: true` got half price from the

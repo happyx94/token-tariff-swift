@@ -68,6 +68,62 @@ final class BatchTests: XCTestCase {
         close(c.totalUSD, 0.75 + 3.75 + 0.0375)
     }
 
+    func testGeminiCacheReadsKeepStandardPriceWhereDiscountsDontStack() throws {
+        // Google's pricing page lists the batch cache price "Same as Standard" for these, and Gemini 2.x cache hits
+        // take precedence over the batch discount. Input and output are still halved.
+        let pricing = Pricing(
+            input: 2, output: 12, cacheRead: 0.2,
+            tiers: [PriceTier(above: 3_000_000, input: 4, output: 18, cacheRead: 0.4)])
+        let ids = [
+            "gemini-3.1-pro-preview", "gemini-3.1-pro-preview-customtools", "gemini-3-flash-preview",
+            "gemini-pro-latest", "gemini-2.5-flash-lite", "gemini-2.5-pro", "gemini-2.0-flash",
+        ]
+        let c = Catalog(models: ids.map { ModelInfo(provider: "google", model: $0, pricing: pricing) })
+        for id in ids {
+            let usage = TokenBuckets(input: million, output: million, cacheRead: million)
+            let r = try XCTUnwrap(c.cost(model: "google:\(id)", usage: usage, batch: true), id)
+            close(r.inputUSD, 1)
+            close(r.outputUSD, 6)
+            close(r.cacheReadUSD, 0.2)
+            close(r.totalUSD, 7.2)
+            XCTAssertEqual(r.batch, true, id)
+        }
+        // Matched without regard to case or a models/ prefix.
+        for model in ["Gemini-2.5-Flash", "models/gemini-3-flash-preview"] {
+            let m = ModelInfo(provider: "google", model: model, pricing: pricing)
+            close(m.cost(TokenBuckets(cacheRead: million), batch: true)?.cacheReadUSD, 0.2)
+        }
+        // The long-context cache price isn't halved either.
+        let big = try XCTUnwrap(
+            c.cost(
+                model: "google:gemini-3.1-pro-preview", usage: TokenBuckets(input: 3 * million, cacheRead: million),
+                batch: true))
+        close(big.cacheReadUSD, 0.4)
+        close(big.inputUSD, 6)
+    }
+
+    func testGeminiWithNoCachePriceHalvesCacheReadsLikeInput() throws {
+        let m = ModelInfo(provider: "google", model: "gemini-2.5-flash-image", pricing: Pricing(input: 0.3, output: 2.5))
+        let c = try XCTUnwrap(m.cost(TokenBuckets(input: million, cacheRead: million), batch: true))
+        close(c.inputUSD, 0.15)
+        close(c.cacheReadUSD, 0.15)
+    }
+
+    func testGemini3AndLaterHalveCacheReads() throws {
+        let pricing = Pricing(input: 1.5, output: 7.5, cacheRead: 0.15)
+        let models = [
+            ModelInfo(provider: "google", model: "gemini-3.8-flash", pricing: pricing),
+            ModelInfo(provider: "google", model: "gemini-4-hydrogen", pricing: pricing),
+            ModelInfo(provider: "google", model: "gemini-3.1-flash-lite", pricing: pricing),
+            ModelInfo(provider: "google", model: "gemini-20-flash", pricing: pricing),
+            ModelInfo(provider: "openai", model: "gemini-2.5-pro", pricing: pricing),
+        ]
+        for m in models {
+            close(m.cost(TokenBuckets(cacheRead: million), batch: true)?.cacheReadUSD, 0.075)
+        }
+        close(models[0].cost(TokenBuckets(cacheRead: million))?.cacheReadUSD, 0.15)
+    }
+
     func testGoogleAudioHalved() throws {
         let usage = TokenBuckets(input: 1000, inputAudio: 500)
         let list = try XCTUnwrap(catalog.cost(model: "google:gemini-x", usage: usage))

@@ -107,6 +107,9 @@ catalog.cost(model: "anthropic:claude-haiku-4.5", usage: usage, batch: true)
 
 - All three bill every token in a batch at half the standard price: input, output (thinking included), audio, cache
   reads and writes, and long-context prices.
+- One exception: on Gemini 2.x, `gemini-3-flash-preview` and `gemini-3.1-pro-preview` (and `gemini-pro-latest`), cache
+  reads in a batch cost the standard cache price, since Google doesn't stack the two discounts there. Gemini 3.1
+  Flash-Lite, 3.5 Flash-Lite, 3.6/3.8 Flash and Gemini 4 halve cache reads too.
 - Other providers (Vertex AI, Bedrock, Azure, gateways) run their own batch products with their own prices. For those
   you get a `Cost` with `batch` set and `totalUSD` nil, not a guess. That holds when an id like `azure:gpt-4o` falls
   back to the first-party entry too, and for a bare Vertex snapshot id like `claude-sonnet-4-6@20260101`. Gateway

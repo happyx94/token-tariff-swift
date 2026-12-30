@@ -55,6 +55,14 @@ public struct Cost: Sendable, Equatable, Codable {
 }
 
 extension Pricing {
+    /// Whether a cache read price is listed for `usage` (in its long-context tier or at the top level), rather than
+    /// cache reads falling back to the input price.
+    func listsCacheRead(_ usage: TokenBuckets) -> Bool {
+        let prompt = usage.promptTokens
+        let t = tiers.filter { prompt > $0.above }.max { $0.above < $1.above }
+        return (t?.cacheRead ?? cacheRead) != nil
+    }
+
     /// The cost of `usage` at these prices.
     ///
     /// - Reasoning tokens use the output price unless a reasoning price is listed.
@@ -160,7 +168,31 @@ extension ModelInfo {
     /// Batch API price factor by provider id, from each provider's pricing docs. OpenAI's Batch API, Anthropic's
     /// Message Batches and Gemini's Batch Mode bill every token at half the standard price, cache reads and writes
     /// included.
+    /// Cache reads on Gemini 2.x, gemini-3-flash-preview and gemini-3.1-pro-preview keep the standard cache price.
     public static let batchFactors: [String: Double] = ["openai": 0.5, "anthropic": 0.5, "google": 0.5]
+
+    /// Gemini models whose batch cache reads cost the standard cache price, since the batch and cache discounts
+    /// don't stack. Google's pricing page lists "Same as Standard" for these, and Gemini 2.x cache hits take
+    /// precedence over the batch discount. Gemini 3 and later models halve cache reads in a batch too.
+    static let geminiBatchFullCache: Set<String> = [
+        "gemini-3-flash-preview", "gemini-3.1-pro-preview", "gemini-3.1-pro-preview-customtools",
+        // Priced as gemini-3.1-pro-preview in the data, which is where the alias points today.
+        "gemini-pro-latest",
+    ]
+
+    /// Batch factor for cache reads: `factor`, or 1 where the discounts don't stack.
+    func batchCacheReadFactor(_ factor: Double) -> Double {
+        guard provider == "google" else { return factor }
+        var id = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        if id.hasPrefix("models/") { id.removeFirst("models/".count) }
+        if keepsFullCachePrice(id) { return 1 }
+        return factor
+    }
+
+    private func keepsFullCachePrice(_ id: String) -> Bool {
+        if Self.geminiBatchFullCache.contains(id) || id == "gemini-2" { return true }
+        return id.hasPrefix("gemini-2.") || id.hasPrefix("gemini-2-")
+    }
 
     /// A mode or a non-standard service tier was asked for.
     static func asksForTier(mode: String?, serviceTier: String?) -> Bool {
@@ -188,17 +220,25 @@ extension ModelInfo {
             }
         }
         let factor = batch ? Self.batchFactors[provider] : nil
-        func batched(_ c: Cost) -> Cost {
+        func batched(_ c: Cost, _ priced: Pricing) -> Cost {
             guard let factor else { return c }
             var b = c.scaled(by: factor)
+            // With no cache price listed, cache reads cost the input price, so they get the batch cut like input.
+            let cacheFactor = priced.listsCacheRead(usage) ? batchCacheReadFactor(factor) : factor
+            if cacheFactor != factor, let read = c.cacheReadUSD {
+                b.cacheReadUSD = read * cacheFactor
+                let parts = [b.inputUSD, b.outputUSD, b.reasoningUSD, b.cacheReadUSD, b.cacheWriteUSD].compactMap { $0 }
+                b.totalUSD = parts.isEmpty ? nil : parts.reduce(0, +)
+            }
             b.batch = true
             return b
         }
-        guard let r else { return pricing.map { batched($0.cost(usage)) } }
+        guard let r else { return pricing.map { batched($0.cost(usage), $0) } }
         guard let listed = r.mode.pricing else { return Cost(mode: r.name) }
-        var c = Self.modePricing(listed, base: pricing).cost(usage)
+        let priced = Self.modePricing(listed, base: pricing)
+        var c = priced.cost(usage)
         c.mode = r.name
-        return batched(c)
+        return batched(c, priced)
     }
 
     /// A mode's prices with the model's long-context tiers carried over, each raised by the same factor as the
