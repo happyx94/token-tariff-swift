@@ -236,17 +236,29 @@ extension Catalog {
     ///
     /// With `batch`, an id that names a provider (`azure:gpt-4o`, `bedrock/...`) but was found under another one
     /// (``model(_:)`` falls back to the first-party entry) gives a ``Cost`` with ``Cost/batch`` set and no total, since
-    /// the provider it ran on sets its own batch price.
+    /// the provider it ran on sets its own batch price. A bare Vertex snapshot id (`claude-sonnet-4-6@20260101`)
+    /// counts as Vertex.
     public func cost(
         model id: String, usage: TokenBuckets, mode: String? = nil, serviceTier: String? = nil, batch: Bool = false
     ) -> Cost? {
         guard let m = model(id) else { return nil }
-        if batch, let asked = requestedProvider(id), asked != m.provider,
+        if batch, let asked = requestedProvider(id) ?? Self.vertexSnapshotProvider(id), asked != m.provider,
             !(asked == "google-vertex" && m.provider == "google-vertex-anthropic"),
             m.pricing != nil || !m.modes.isEmpty
         {
             return Cost(mode: m.resolveMode(mode: mode, serviceTier: serviceTier)?.name, batch: true)
         }
         return m.cost(usage, mode: mode, serviceTier: serviceTier, batch: batch)
+    }
+
+    /// A bare Vertex snapshot id ("claude-sonnet-4-6@20260101") ran on Vertex, which sets its own batch price, even
+    /// when ``model(_:)`` finds it under the first-party entry. "...@default" is kept to match token-tariff, though such
+    /// ids only resolve on an exact key.
+    static func vertexSnapshotProvider(_ id: String) -> String? {
+        let s = id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let c = Array(s)
+        let n = c.count
+        if n >= 9, c[n - 9] == "@", c[(n - 8)...].allSatisfy(\.isASCIIDigit) { return "google-vertex" }
+        return n > 8 && s.hasSuffix("@default") ? "google-vertex" : nil
     }
 }

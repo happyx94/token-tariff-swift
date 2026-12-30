@@ -109,7 +109,8 @@ catalog.cost(model: "anthropic:claude-haiku-4.5", usage: usage, batch: true)
   reads and writes, and long-context prices.
 - Other providers (Vertex AI, Bedrock, Azure, gateways) run their own batch products with their own prices. For those
   you get a `Cost` with `batch` set and `totalUSD` nil, not a guess. That holds when an id like `azure:gpt-4o` falls
-  back to the first-party entry too.
+  back to the first-party entry too, and for a bare Vertex snapshot id like `claude-sonnet-4-6@20260101`. Gateway
+  ids like `openai/gpt-4o` are priced as the first party.
 - Batch calls run at the standard tier, so a batch call that also asks for a mode or a non-standard service tier
   (`mode: "fast"`, `serviceTier: "flex"`) gives no total either.
 - `cost.batch` is true when the call was priced as a batch call. The factors are in `ModelInfo.batchFactors`.

@@ -1,5 +1,13 @@
 # Changelog
 
+## 0.3.1
+
+- Fix: a bare Vertex snapshot id (`claude-sonnet-4-6@20260101`) with `batch: true` got half price from the
+  first-party entry. It now gives a `Cost` with `batch` set and no total, since Vertex sets its own batch price. Calls
+  without `batch` are priced as before. Same rule as token-tariff 0.11.1.
+- Tests for the other 0.11.1 cases: hosts named only in an id prefix fall back without a batch price, provider names
+  the catalog doesn't know aren't found, and gateway ids like `openai/gpt-4o` keep the first-party batch price.
+
 ## 0.3.0
 
 - Batch API pricing. New `batch: true` on `cost(model:usage:mode:serviceTier:batch:)` and
