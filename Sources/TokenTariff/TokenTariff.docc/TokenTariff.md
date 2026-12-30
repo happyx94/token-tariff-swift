@@ -24,7 +24,8 @@ ids. It returns nil when it can't find the model. A provider-qualified id the pr
 the first-party entry; ``Catalog/model(provider:model:)`` looks in one provider only.
 
 Pass `mode` or `serviceTier` to price a call made on a faster or cheaper service tier, such as OpenAI priority
-and flex or Anthropic's fast mode. See ``ModelInfo/cost(_:mode:serviceTier:)``.
+and flex or Anthropic's fast mode, and `batch: true` for a call made through a batch API. See
+``ModelInfo/cost(_:mode:serviceTier:batch:)``.
 
 ## Topics
 

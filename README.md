@@ -12,7 +12,7 @@ Swift port of the [token-tariff](https://www.npmjs.com/package/token-tariff) npm
 and cost rules.
 
 ```swift
-.package(url: "https://github.com/happyx94/token-tariff-swift", from: "0.2.0")
+.package(url: "https://github.com/happyx94/token-tariff-swift", from: "0.3.0")
 ```
 
 Then add `TokenTariff` to your target. Swift 6.0 or later, macOS 13, iOS 16, tvOS 16, watchOS 9, visionOS 1, Linux
@@ -95,6 +95,24 @@ catalog.cost(model: "anthropic:claude-opus-5-5", usage: usage, mode: "fast")
 - models.dev lists one price per mode. Past a long-context threshold, the mode price goes up by the same factor as
   the model's own tier price. That's an estimate, since providers don't always publish long-context mode prices.
 - Anthropic turns fast mode on with `speed: "fast"`, not a service tier, so pass `mode: "fast"` for those calls.
+
+## Batch API calls
+
+OpenAI's Batch API, Anthropic's Message Batches and Gemini's Batch Mode bill half the list price. Pass `batch: true`
+for those calls:
+
+```swift
+catalog.cost(model: "anthropic:claude-haiku-4.5", usage: usage, batch: true)
+```
+
+- All three bill every token in a batch at half the standard price: input, output (thinking included), audio, cache
+  reads and writes, and long-context prices.
+- Other providers (Vertex AI, Bedrock, Azure, gateways) run their own batch products with their own prices. For those
+  you get a `Cost` with `batch` set and `totalUSD` nil, not a guess. That holds when an id like `azure:gpt-4o` falls
+  back to the first-party entry too.
+- Batch calls run at the standard tier, so a batch call that also asks for a mode or a non-standard service tier
+  (`mode: "fast"`, `serviceTier: "flex"`) gives no total either.
+- `cost.batch` is true when the call was priced as a batch call. The factors are in `ModelInfo.batchFactors`.
 
 ## Context window
 

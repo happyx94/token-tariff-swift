@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.3.0
+
+- Batch API pricing. New `batch: true` on `cost(model:usage:mode:serviceTier:batch:)` and
+  `cost(_:mode:serviceTier:batch:)`. OpenAI Batch, Anthropic Message Batches and Gemini Batch Mode bill every token at
+  half the standard price, cache reads and writes included. Batch jobs were priced at the full list price before, so
+  they came out at 2x.
+- Providers with no batch price, and a batch call that also asks for a mode or a non-standard service tier, give a
+  `Cost` with `batch` set and no total. `Cost.batch` is true when the call was priced as a batch call.
+- An id that names another provider and falls back to the first-party entry (`azure:gpt-4o`, `bedrock/...`) is not
+  batch priced, since that provider sets its own batch price.
+- `ModelInfo.batchFactors` has the factors, and `Cost.init` takes `batch:`.
+- Code that refers to the full old names `cost(model:usage:mode:serviceTier:)` or `cost(_:mode:serviceTier:)` (not
+  plain calls) needs the new `batch:` name.
+- Same rules as token-tariff 0.11.0.
+
 ## 0.2.0
 
 - Service tier and fast mode pricing. models.dev's per-model modes (`experimental.modes`) are read into

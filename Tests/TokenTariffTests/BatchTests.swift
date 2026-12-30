@@ -1,0 +1,190 @@
+import Foundation
+import XCTest
+
+@testable import TokenTariff
+
+final class BatchTests: XCTestCase {
+    let million = 1_000_000
+
+    // Fixed prices so the math doesn't move with the fixture.
+    let catalog = Catalog(models: [
+        ModelInfo(
+            provider: "openai", model: "gpt-x",
+            pricing: Pricing(
+                input: 2, output: 10, cacheRead: 0.1, cacheWrite: 2.5,
+                tiers: [PriceTier(above: 5_000_000, input: 4, output: 15, cacheRead: 0.2, cacheWrite: 5)]),
+            modes: ["flex": ModelMode(serviceTier: "flex", pricing: Pricing(input: 1, output: 5, cacheRead: 0.05))]),
+        ModelInfo(
+            provider: "anthropic", model: "claude-x",
+            pricing: Pricing(input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5),
+            modes: ["fast": ModelMode(pricing: Pricing(input: 8, output: 40, cacheRead: 0.4, cacheWrite: 10))]),
+        ModelInfo(
+            provider: "google", model: "gemini-x",
+            pricing: Pricing(input: 1.5, output: 7.5, cacheRead: 0.075, inputAudio: 3)),
+        ModelInfo(provider: "acme", model: "plain", pricing: Pricing(input: 1, output: 2)),
+        ModelInfo(provider: "openai", model: "unpriced"),
+        // Listed so ids naming them resolve, but neither lists gpt-x or claude-x.
+        ModelInfo(provider: "azure", model: "other", pricing: Pricing(input: 1, output: 1)),
+        ModelInfo(provider: "amazon-bedrock", model: "other", pricing: Pricing(input: 1, output: 1)),
+    ])
+
+    func close(_ a: Double?, _ b: Double, file: StaticString = #filePath, line: UInt = #line) {
+        guard let a else { return XCTFail("nil, want \(b)", file: file, line: line) }
+        XCTAssertEqual(a, b, accuracy: 1e-9, file: file, line: line)
+    }
+
+    func testOpenAIEveryPriceHalved() throws {
+        let usage = TokenBuckets(input: million, output: million, cacheRead: million, cacheWrite: million)
+        let c = try XCTUnwrap(catalog.cost(model: "openai:gpt-x", usage: usage, batch: true))
+        close(c.inputUSD, 1)
+        close(c.outputUSD, 5)
+        close(c.cacheReadUSD, 0.05)
+        close(c.cacheWriteUSD, 1.25)
+        close(c.totalUSD, 7.3)
+        XCTAssertEqual(c.batch, true)
+        XCTAssertNil(c.mode)
+    }
+
+    func testLongContextTierHalved() throws {
+        let c = try XCTUnwrap(catalog.cost(model: "openai:gpt-x", usage: TokenBuckets(input: 6_000_000), batch: true))
+        close(c.inputUSD, 6 * 4 * 0.5)
+    }
+
+    func testAnthropicHalvedWith1hWrites() throws {
+        let usage = TokenBuckets(input: million, output: million, cacheRead: million, cacheWrite: 2 * million, cacheWrite1h: million)
+        let list = try XCTUnwrap(catalog.cost(model: "anthropic:claude-x", usage: usage))
+        let c = try XCTUnwrap(catalog.cost(model: "anthropic:claude-x", usage: usage, batch: true))
+        close(c.cacheWriteUSD, try XCTUnwrap(list.cacheWriteUSD) / 2)
+        close(c.cacheReadUSD, 0.1)
+        close(c.totalUSD, try XCTUnwrap(list.totalUSD) / 2)
+    }
+
+    func testGoogleHalvedCacheHitsToo() throws {
+        let usage = TokenBuckets(input: million, output: million, cacheRead: million)
+        let c = try XCTUnwrap(catalog.cost(model: "google:gemini-x", usage: usage, batch: true))
+        close(c.inputUSD, 0.75)
+        close(c.outputUSD, 3.75)
+        close(c.cacheReadUSD, 0.0375)
+        close(c.totalUSD, 0.75 + 3.75 + 0.0375)
+    }
+
+    func testGoogleAudioHalved() throws {
+        let usage = TokenBuckets(input: 1000, inputAudio: 500)
+        let list = try XCTUnwrap(catalog.cost(model: "google:gemini-x", usage: usage))
+        let c = try XCTUnwrap(catalog.cost(model: "google:gemini-x", usage: usage, batch: true))
+        close(c.inputAudioUSD, try XCTUnwrap(list.inputAudioUSD) / 2)
+        close(c.inputUSD, try XCTUnwrap(list.inputUSD) / 2)
+    }
+
+    func testProviderWithNoFactorGivesNoTotal() {
+        XCTAssertEqual(catalog.cost(model: "acme:plain", usage: TokenBuckets(input: million), batch: true), Cost(batch: true))
+    }
+
+    func testBatchWithModeGivesNoTotal() {
+        let usage = TokenBuckets(input: million)
+        XCTAssertEqual(
+            catalog.cost(model: "anthropic:claude-x", usage: usage, mode: "fast", batch: true), Cost(mode: "fast", batch: true))
+        XCTAssertEqual(
+            catalog.cost(model: "openai:gpt-x", usage: usage, serviceTier: "flex", batch: true), Cost(mode: "flex", batch: true))
+    }
+
+    func testBatchWithUnlistedModeOrTierFailsClosed() {
+        let usage = TokenBuckets(input: million)
+        XCTAssertEqual(catalog.cost(model: "google:gemini-x", usage: usage, mode: "fast", batch: true), Cost(batch: true))
+        XCTAssertEqual(
+            catalog.cost(model: "google:gemini-x", usage: usage, serviceTier: "priority", batch: true), Cost(batch: true))
+    }
+
+    func testModeOnlyModelOnUnknownProviderFailsClosed() {
+        let m = ModelInfo(provider: "acme", model: "modal", modes: ["fast": ModelMode(pricing: Pricing(input: 3, output: 3))])
+        XCTAssertEqual(m.cost(TokenBuckets(input: million), mode: "fast", batch: true), Cost(mode: "fast", batch: true))
+    }
+
+    func testDefaultTierIsPriced() {
+        for tier in ["default", "auto", " Standard ", "on_demand", ""] {
+            close(catalog.cost(model: "openai:gpt-x", usage: TokenBuckets(input: million), serviceTier: tier, batch: true)?.totalUSD, 1)
+        }
+    }
+
+    func testNoBatchAndUnpricedBehaveAsBefore() throws {
+        let c = try XCTUnwrap(catalog.cost(model: "openai:gpt-x", usage: TokenBuckets(input: million), batch: false))
+        close(c.totalUSD, 2)
+        XCTAssertNil(c.batch)
+        XCTAssertNil(catalog.cost(model: "nope:none", usage: TokenBuckets(input: million), batch: true))
+        XCTAssertNil(catalog.cost(model: "openai:unpriced", usage: TokenBuckets(input: million), batch: true))
+    }
+
+    func testFactors() {
+        XCTAssertEqual(ModelInfo.batchFactors.keys.sorted(), ["anthropic", "google", "openai"])
+        for p in ["openai", "anthropic", "google"] { XCTAssertEqual(ModelInfo.batchFactors[p], 0.5, p) }
+    }
+
+    func testEveryOtherPartHalved() throws {
+        let usage = TokenBuckets(
+            input: million, output: 2 * million, reasoning: million, cacheWrite: 2 * million, cacheWrite12h: million,
+            outputAudio: million)
+        let m = ModelInfo(
+            provider: "openai", model: "voice",
+            pricing: Pricing(input: 2, output: 8, cacheWrite: 2.5, reasoning: 12, outputAudio: 40))
+        let list = try XCTUnwrap(m.cost(usage))
+        let c = try XCTUnwrap(m.cost(usage, batch: true))
+        close(c.reasoningUSD, try XCTUnwrap(list.reasoningUSD) / 2)
+        close(c.cacheWriteUSD, try XCTUnwrap(list.cacheWriteUSD) / 2)
+        close(c.outputAudioUSD, try XCTUnwrap(list.outputAudioUSD) / 2)
+        close(c.outputUSD, try XCTUnwrap(list.outputUSD) / 2)
+        close(c.totalUSD, try XCTUnwrap(list.totalUSD) / 2)
+    }
+
+    func testUnpricedModeOnProviderWithFactor() {
+        let m = ModelInfo(provider: "openai", model: "m", pricing: Pricing(input: 1, output: 1), modes: ["pro": ModelMode()])
+        XCTAssertEqual(m.cost(TokenBuckets(input: million), mode: "pro", batch: true), Cost(mode: "pro", batch: true))
+    }
+
+    func testModeSpellings() {
+        let usage = TokenBuckets(input: million)
+        XCTAssertEqual(
+            catalog.cost(model: "anthropic:claude-x", usage: usage, mode: " FAST ", batch: true), Cost(mode: "fast", batch: true))
+        close(catalog.cost(model: "anthropic:claude-x", usage: usage, mode: "", batch: true)?.totalUSD, 2)
+        close(catalog.cost(model: "anthropic:claude-x", usage: usage, mode: "  ", batch: true)?.totalUSD, 2)
+    }
+
+    func testFallbackToFirstPartyIsNotBatchPriced() throws {
+        let usage = TokenBuckets(input: million)
+        // azure and bedrock don't list these models, so the lookup falls back to the first-party entry.
+        XCTAssertEqual(catalog.model("azure:gpt-x")?.provider, "openai")
+        XCTAssertEqual(catalog.cost(model: "azure:gpt-x", usage: usage, batch: true), Cost(batch: true))
+        XCTAssertEqual(catalog.cost(model: "bedrock/claude-x", usage: usage, batch: true), Cost(batch: true))
+        XCTAssertEqual(
+            catalog.cost(model: "azure:gpt-x", usage: usage, serviceTier: "flex", batch: true), Cost(mode: "flex", batch: true))
+        // Without batch the fallback still prices at the list price.
+        close(catalog.cost(model: "azure:gpt-x", usage: usage)?.totalUSD, 2)
+        // The provider's own id, bare ids and Gemini's models/ prefix are batch priced.
+        for id in ["openai:gpt-x", "openai/gpt-x", "OpenAI:GPT-X", "gpt-x"] {
+            close(catalog.cost(model: id, usage: usage, batch: true)?.totalUSD, 1)
+        }
+        let fixture = try Catalog(modelsDevJSON: fixtureData)
+        let u = TokenBuckets(input: million)
+        close(fixture.cost(model: "models/gemini-2.5-flash-lite", usage: u, batch: true)?.totalUSD, 0.05)
+        close(fixture.cost(model: "gemini:gemini-2.5-flash-lite", usage: u, batch: true)?.totalUSD, 0.05)
+        // A host that doesn't list the id falls back too.
+        XCTAssertEqual(fixture.model("together:claude-haiku-4-5")?.provider, "anthropic")
+        XCTAssertEqual(fixture.cost(model: "together:claude-haiku-4-5", usage: u, batch: true), Cost(batch: true))
+        // Claude on Vertex has no batch price.
+        XCTAssertEqual(fixture.cost(model: "vertex-anthropic:claude-haiku-4-5@20251001", usage: u, batch: true), Cost(batch: true))
+    }
+
+    func testCostCodableWithBatch() throws {
+        let c = try XCTUnwrap(catalog.cost(model: "openai:gpt-x", usage: TokenBuckets(input: million), batch: true))
+        XCTAssertEqual(try JSONDecoder().decode(Cost.self, from: JSONEncoder().encode(c)), c)
+        XCTAssertNil(try JSONDecoder().decode(Cost.self, from: Data(#"{"totalUSD":1}"#.utf8)).batch)
+        let plain = String(decoding: try JSONEncoder().encode(Cost(totalUSD: 1)), as: UTF8.self)
+        XCTAssertFalse(plain.contains("batch"))
+    }
+
+    func testFixtureModelHalved() throws {
+        let cat = try Catalog(modelsDevJSON: fixtureData)
+        let usage = TokenBuckets(input: 10_000, output: 2_000)
+        let list = try XCTUnwrap(cat.cost(model: "anthropic:claude-haiku-4-5", usage: usage)?.totalUSD)
+        close(cat.cost(model: "anthropic:claude-haiku-4-5", usage: usage, batch: true)?.totalUSD, list / 2)
+    }
+}

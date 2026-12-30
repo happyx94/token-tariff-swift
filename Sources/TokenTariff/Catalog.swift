@@ -149,6 +149,17 @@ public struct Catalog: Sendable {
         return nil
     }
 
+    /// The provider an id names before its first `:` or `/`, if it names one this catalog has or one of the
+    /// well-known providers and their aliases. Nil for bare ids and prefixes like Gemini's `models/`.
+    func requestedProvider(_ id: String) -> String? {
+        let id = id.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        guard let sep = id.firstIndex(where: { $0 == ":" || $0 == "/" }), sep > id.startIndex else { return nil }
+        let prefix = String(id[..<sep])
+        if let p = resolveProvider(prefix) { return p }
+        if let a = Self.aliases[prefix] { return a }
+        return Self.priority.contains(prefix) || Self.gateways.contains(prefix) ? prefix : nil
+    }
+
     private func resolveProvider(_ raw: String) -> String? {
         var p = raw
         while true {

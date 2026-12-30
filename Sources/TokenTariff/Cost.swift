@@ -13,13 +13,18 @@ public struct Cost: Sendable, Equatable, Codable {
     /// The sum of the priced parts, or nil when nothing could be priced.
     public var totalUSD: Double?
     /// The mode the call was priced in. When it is set and ``totalUSD`` is nil, the model lists that mode with no
-    /// price, so no cost is given rather than a list price that would be wrong.
+    /// price, so no cost is given rather than a list price that would be wrong. With ``batch`` set too, the mode
+    /// can't run in a batch.
     public var mode: String?
+    /// True when the call was priced as a batch API call (`batch: true`). When it is set and ``totalUSD`` is nil,
+    /// there is no batch price for the provider, or the call also asked for a mode or a non-standard service tier
+    /// (listed for the model or not), which don't run in a batch.
+    public var batch: Bool?
 
     public init(
         inputUSD: Double? = nil, outputUSD: Double? = nil, reasoningUSD: Double? = nil, cacheReadUSD: Double? = nil,
         cacheWriteUSD: Double? = nil, inputAudioUSD: Double? = nil, outputAudioUSD: Double? = nil, totalUSD: Double? = nil,
-        mode: String? = nil
+        mode: String? = nil, batch: Bool? = nil
     ) {
         self.inputUSD = inputUSD
         self.outputUSD = outputUSD
@@ -30,6 +35,22 @@ public struct Cost: Sendable, Equatable, Codable {
         self.outputAudioUSD = outputAudioUSD
         self.totalUSD = totalUSD
         self.mode = mode
+        self.batch = batch
+    }
+
+    /// Every priced part times `k`, with the total worked out again.
+    func scaled(by k: Double) -> Cost {
+        var c = self
+        c.inputUSD = inputUSD.map { $0 * k }
+        c.outputUSD = outputUSD.map { $0 * k }
+        c.reasoningUSD = reasoningUSD.map { $0 * k }
+        c.cacheReadUSD = cacheReadUSD.map { $0 * k }
+        c.cacheWriteUSD = cacheWriteUSD.map { $0 * k }
+        c.inputAudioUSD = inputAudioUSD.map { $0 * k }
+        c.outputAudioUSD = outputAudioUSD.map { $0 * k }
+        let parts = [c.inputUSD, c.outputUSD, c.reasoningUSD, c.cacheReadUSD, c.cacheWriteUSD].compactMap { $0 }
+        c.totalUSD = parts.isEmpty ? nil : parts.reduce(0, +)
+        return c
     }
 }
 
@@ -136,6 +157,18 @@ extension ModelInfo {
         return modes[tier].map { (name: tier, mode: $0) }
     }
 
+    /// Batch API price factor by provider id, from each provider's pricing docs. OpenAI's Batch API, Anthropic's
+    /// Message Batches and Gemini's Batch Mode bill every token at half the standard price, cache reads and writes
+    /// included.
+    public static let batchFactors: [String: Double] = ["openai": 0.5, "anthropic": 0.5, "google": 0.5]
+
+    /// A mode or a non-standard service tier was asked for.
+    static func asksForTier(mode: String?, serviceTier: String?) -> Bool {
+        if let m = mode?.trimmingCharacters(in: .whitespacesAndNewlines), !m.isEmpty { return true }
+        guard let tier = serviceTier?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() else { return false }
+        return !tier.isEmpty && !standardTiers.contains(tier)
+    }
+
     /// The cost of `usage`, or nil when the model has no prices.
     ///
     /// Pass `mode` (a name from ``modes``, such as `fast` or `flex`) or the `serviceTier` the provider sent back
@@ -143,12 +176,29 @@ extension ModelInfo {
     /// mode on with `speed`, not a service tier, so pass `mode: "fast"` for it. models.dev lists one price per mode;
     /// past a long-context threshold it goes up by the same factor as the model's own tier price.
     /// A mode with no listed price gives a ``Cost`` with only ``Cost/mode`` set.
-    public func cost(_ usage: TokenBuckets, mode: String? = nil, serviceTier: String? = nil) -> Cost? {
-        guard let r = resolveMode(mode: mode, serviceTier: serviceTier) else { return pricing?.cost(usage) }
+    ///
+    /// Pass `batch: true` for a call made through the provider's batch API. It is priced with the provider's factor
+    /// in ``batchFactors``. A provider with no factor, or a batch call that also asks for a mode or a non-standard
+    /// service tier, gives a ``Cost`` with ``Cost/batch`` set (plus ``Cost/mode`` when it resolved) and no total.
+    public func cost(_ usage: TokenBuckets, mode: String? = nil, serviceTier: String? = nil, batch: Bool = false) -> Cost? {
+        let r = resolveMode(mode: mode, serviceTier: serviceTier)
+        if batch && (pricing != nil || r?.mode.pricing != nil) {
+            if Self.batchFactors[provider] == nil || Self.asksForTier(mode: mode, serviceTier: serviceTier) {
+                return Cost(mode: r?.name, batch: true)
+            }
+        }
+        let factor = batch ? Self.batchFactors[provider] : nil
+        func batched(_ c: Cost) -> Cost {
+            guard let factor else { return c }
+            var b = c.scaled(by: factor)
+            b.batch = true
+            return b
+        }
+        guard let r else { return pricing.map { batched($0.cost(usage)) } }
         guard let listed = r.mode.pricing else { return Cost(mode: r.name) }
         var c = Self.modePricing(listed, base: pricing).cost(usage)
         c.mode = r.name
-        return c
+        return batched(c)
     }
 
     /// A mode's prices with the model's long-context tiers carried over, each raised by the same factor as the
@@ -182,8 +232,21 @@ extension ModelInfo {
 
 extension Catalog {
     /// The cost of `usage` on a model, or nil when the model is unknown or has no prices.
-    /// `mode` and `serviceTier` work as in ``ModelInfo/cost(_:mode:serviceTier:)``.
-    public func cost(model id: String, usage: TokenBuckets, mode: String? = nil, serviceTier: String? = nil) -> Cost? {
-        model(id)?.cost(usage, mode: mode, serviceTier: serviceTier)
+    /// `mode`, `serviceTier` and `batch` work as in ``ModelInfo/cost(_:mode:serviceTier:batch:)``.
+    ///
+    /// With `batch`, an id that names a provider (`azure:gpt-4o`, `bedrock/...`) but was found under another one
+    /// (``model(_:)`` falls back to the first-party entry) gives a ``Cost`` with ``Cost/batch`` set and no total, since
+    /// the provider it ran on sets its own batch price.
+    public func cost(
+        model id: String, usage: TokenBuckets, mode: String? = nil, serviceTier: String? = nil, batch: Bool = false
+    ) -> Cost? {
+        guard let m = model(id) else { return nil }
+        if batch, let asked = requestedProvider(id), asked != m.provider,
+            !(asked == "google-vertex" && m.provider == "google-vertex-anthropic"),
+            m.pricing != nil || !m.modes.isEmpty
+        {
+            return Cost(mode: m.resolveMode(mode: mode, serviceTier: serviceTier)?.name, batch: true)
+        }
+        return m.cost(usage, mode: mode, serviceTier: serviceTier, batch: batch)
     }
 }

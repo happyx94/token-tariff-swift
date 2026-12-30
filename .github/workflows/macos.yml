@@ -29,7 +29,7 @@ jobs:
       - name: Check the tests ran
         shell: bash
         run: |
-          for suite in CatalogTests UsageTests CostTests ContextTests FetchTests ModesTests; do
+          for suite in CatalogTests UsageTests CostTests ContextTests FetchTests ModesTests BatchTests; do
             grep -q "Test Suite '$suite' passed" test.log || { echo "$suite did not run"; exit 1; }
           done
       - name: Build for iOS

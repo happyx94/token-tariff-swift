@@ -140,7 +140,7 @@ jobs:
           want=$(cat "$RUNNER_TEMP/runner-count")
           got=$(grep -c "Test Suite 'All tests' passed" "$log" || true)
           [ "$got" = "$want" ] || { echo "$got of $want test runners passed"; exit 1; }
-          for suite in CatalogTests UsageTests CostTests ContextTests FetchTests ModesTests; do
+          for suite in CatalogTests UsageTests CostTests ContextTests FetchTests ModesTests BatchTests; do
             grep -q "Test Suite '$suite' passed" "$log" || { echo "$suite did not run"; exit 1; }
           done
       - name: Test log
