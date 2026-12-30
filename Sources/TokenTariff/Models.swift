@@ -111,6 +111,34 @@ public struct ModelLimits: Sendable, Equatable, Codable {
     }
 }
 
+/// A speed or service mode a model can run in, such as OpenAI priority and flex or Anthropic's fast mode.
+public struct ModelMode: Sendable, Equatable, Codable {
+    /// The `service_tier` value that turns the mode on, lowercased, when the provider uses one.
+    public var serviceTier: String?
+    /// The mode's prices. Nil when models.dev lists the mode with no price, in which case a cost in this mode
+    /// can't be worked out. `tiers` is always empty: the model's own long-context tiers are scaled to the mode
+    /// when a cost is worked out.
+    public var pricing: Pricing?
+
+    public init(serviceTier: String? = nil, pricing: Pricing? = nil) {
+        self.serviceTier = serviceTier?.lowercased()
+        if var p = pricing {
+            p.tiers = []
+            self.pricing = p
+        } else {
+            self.pricing = nil
+        }
+    }
+
+    public init(from decoder: any Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        self.init(
+            serviceTier: try c.decodeIfPresent(String.self, forKey: .serviceTier),
+            pricing: try c.decodeIfPresent(Pricing.self, forKey: .pricing)
+        )
+    }
+}
+
 /// A model in a ``Catalog``.
 public struct ModelInfo: Sendable, Equatable, Codable {
     /// Canonical id, `provider:model`, lowercased.
@@ -121,18 +149,23 @@ public struct ModelInfo: Sendable, Equatable, Codable {
     public var limits: ModelLimits
     /// Nil when the catalog lists no prices for the model.
     public var pricing: Pricing?
+    /// Modes by lowercased name, such as `fast` or `flex`. Empty when the model has none.
+    public var modes: [String: ModelMode]
     /// For example `deprecated`, `beta` or `alpha`.
     public var status: String?
 
     public init(
         provider: String, model: String, name: String? = nil, limits: ModelLimits = ModelLimits(),
-        pricing: Pricing? = nil, status: String? = nil
+        pricing: Pricing? = nil, modes: [String: ModelMode] = [:], status: String? = nil
     ) {
         self.provider = provider.lowercased()
         self.model = model.lowercased()
         self.name = name
         self.limits = limits
         self.pricing = pricing
+        var lowered: [String: ModelMode] = [:]
+        for (k, v) in modes { lowered[k.lowercased()] = v }
+        self.modes = lowered
         self.status = status
     }
 
@@ -144,6 +177,7 @@ public struct ModelInfo: Sendable, Equatable, Codable {
             name: try c.decodeIfPresent(String.self, forKey: .name),
             limits: try c.decodeIfPresent(ModelLimits.self, forKey: .limits) ?? ModelLimits(),
             pricing: try c.decodeIfPresent(Pricing.self, forKey: .pricing),
+            modes: try c.decodeIfPresent([String: ModelMode].self, forKey: .modes) ?? [:],
             status: try c.decodeIfPresent(String.self, forKey: .status)
         )
     }

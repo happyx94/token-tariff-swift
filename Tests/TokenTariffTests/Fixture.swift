@@ -1,6 +1,7 @@
 import Foundation
 
-/// A small models.dev excerpt with real prices (models.dev, December 2026).
+/// A small models.dev excerpt with real prices (models.dev, December 2026). The gpt-5.6 `flex`, `ultrafast`,
+/// `Bad Name` and `broken` modes are made up to cover edge cases.
 let fixtureJSON = #"""
 {
   "openai": {
@@ -20,7 +21,23 @@ let fixtureJSON = #"""
                        "tier": { "type": "context", "size": 272000 } } ],
           "context_over_200k": { "input": 10, "output": 45, "cache_read": 1, "cache_write": 12.5 }
         },
-        "limit": { "context": 1050000, "input": 922000, "output": 128000 }
+        "limit": { "context": 1050000, "input": 922000, "output": 128000 },
+        "experimental": {
+          "modes": {
+            "fast": {
+              "cost": { "input": 10, "output": 60, "cache_read": 1, "cache_write": 12.5 },
+              "provider": { "body": { "service_tier": "priority" } }
+            },
+            "flex": {
+              "cost": { "input": 2.5, "output": 15, "cache_read": 0.25, "cache_write": 3.125 },
+              "provider": { "body": { "service_tier": "flex" } }
+            },
+            "pro": { "provider": { "body": { "reasoning": { "mode": "pro" } } } },
+            "ultrafast": { "provider": { "body": { "additionalModelRequestFields": { "service_tier": "ultrafast" } } } },
+            "Bad Name": { "cost": { "input": 1, "output": 1 } },
+            "broken": { "cost": { "input": -1, "output": 1 } }
+          }
+        }
       },
       "free-thing": { "id": "free-thing", "limit": { "context": 1000 } }
     }

@@ -16,7 +16,9 @@ public struct Catalog: Sendable {
     public init(models: [ModelInfo]) {
         var providers: [String: [String: ModelInfo]] = [:]
         for m in models {
-            let m = ModelInfo(provider: m.provider, model: m.model, name: m.name, limits: m.limits, pricing: m.pricing, status: m.status)
+            let m = ModelInfo(
+                provider: m.provider, model: m.model, name: m.name, limits: m.limits, pricing: m.pricing, modes: m.modes,
+                status: m.status)
             providers[m.provider, default: [:]][m.model] = m
         }
         self.init(providers: providers)
@@ -271,8 +273,40 @@ extension Catalog {
             name: m["name"]?.string,
             limits: ModelLimits(context: int(limit?["context"]), input: int(limit?["input"]), output: int(limit?["output"])),
             pricing: pricing(from: m["cost"]),
+            modes: modes(from: m["experimental"]?["modes"]),
             status: m["status"]?.string
         )
+    }
+
+    /// models.dev's experimental per-model modes. Names are short lowercase words; anything else is skipped.
+    static func modes(from raw: RawJSON?) -> [String: ModelMode] {
+        guard let entries = raw?.object else { return [:] }
+        var out: [String: ModelMode] = [:]
+        for (key, v) in entries where v.object != nil {
+            let name = key.lowercased()
+            guard isModeName(name) else { continue }
+            let body = v["provider"]?["body"]
+            let tier = (body?["service_tier"] ?? body?["additionalModelRequestFields"]?["service_tier"])?.string?
+                .trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+            var price: Pricing?
+            if let cost = v["cost"] {
+                // A listed price that makes no sense drops the mode, rather than keeping it as unpriced.
+                guard cost.object != nil else { continue }
+                if let p = pricing(from: cost) {
+                    let values = [p.input, p.output, p.cacheRead, p.cacheWrite, p.reasoning, p.inputAudio, p.outputAudio]
+                    if values.contains(where: { ($0 ?? 0) < 0 }) { continue }
+                    if p.input != nil || p.output != nil { price = p }
+                }
+            }
+            out[name] = ModelMode(serviceTier: tier?.isEmpty == false ? tier : nil, pricing: price)
+        }
+        return out
+    }
+
+    /// 1 to 32 characters of a-z, 0-9, `.`, `_` or `-`, starting with a letter or digit.
+    static func isModeName(_ s: String) -> Bool {
+        guard let first = s.first, s.count <= 32, first.isASCII, first.isLetter || first.isNumber else { return false }
+        return s.allSatisfy { $0.isASCII && ($0.isLowercase || $0.isNumber || $0 == "." || $0 == "_" || $0 == "-") }
     }
 
     static func pricing(from cost: RawJSON?) -> Pricing? {

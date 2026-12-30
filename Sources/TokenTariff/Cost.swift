@@ -12,10 +12,14 @@ public struct Cost: Sendable, Equatable, Codable {
     public var outputAudioUSD: Double?
     /// The sum of the priced parts, or nil when nothing could be priced.
     public var totalUSD: Double?
+    /// The mode the call was priced in. When it is set and ``totalUSD`` is nil, the model lists that mode with no
+    /// price, so no cost is given rather than a list price that would be wrong.
+    public var mode: String?
 
     public init(
         inputUSD: Double? = nil, outputUSD: Double? = nil, reasoningUSD: Double? = nil, cacheReadUSD: Double? = nil,
-        cacheWriteUSD: Double? = nil, inputAudioUSD: Double? = nil, outputAudioUSD: Double? = nil, totalUSD: Double? = nil
+        cacheWriteUSD: Double? = nil, inputAudioUSD: Double? = nil, outputAudioUSD: Double? = nil, totalUSD: Double? = nil,
+        mode: String? = nil
     ) {
         self.inputUSD = inputUSD
         self.outputUSD = outputUSD
@@ -25,6 +29,7 @@ public struct Cost: Sendable, Equatable, Codable {
         self.inputAudioUSD = inputAudioUSD
         self.outputAudioUSD = outputAudioUSD
         self.totalUSD = totalUSD
+        self.mode = mode
     }
 }
 
@@ -113,15 +118,72 @@ extension Pricing {
 }
 
 extension ModelInfo {
+    /// `service_tier` values that mean the normal price.
+    static let standardTiers: Set<String> = ["default", "auto", "standard", "on_demand"]
+
+    /// The mode a call ran in: `mode` by name, else `serviceTier` matched against each mode's
+    /// ``ModelMode/serviceTier``, then its name. Nil means the list price: no option, "default" or "auto",
+    /// or a name or tier the model has no mode for. `mode` wins over `serviceTier`.
+    public func resolveMode(mode: String? = nil, serviceTier: String? = nil) -> (name: String, mode: ModelMode)? {
+        if modes.isEmpty { return nil }
+        if let m = mode?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !m.isEmpty {
+            return modes[m].map { (name: m, mode: $0) }
+        }
+        guard let tier = serviceTier?.trimmingCharacters(in: .whitespacesAndNewlines).lowercased(), !tier.isEmpty,
+            !Self.standardTiers.contains(tier)
+        else { return nil }
+        for (name, m) in modes.sorted(by: { $0.key < $1.key }) where m.serviceTier == tier { return (name: name, mode: m) }
+        return modes[tier].map { (name: tier, mode: $0) }
+    }
+
     /// The cost of `usage`, or nil when the model has no prices.
-    public func cost(_ usage: TokenBuckets) -> Cost? {
-        pricing?.cost(usage)
+    ///
+    /// Pass `mode` (a name from ``modes``, such as `fast` or `flex`) or the `serviceTier` the provider sent back
+    /// (OpenAI's `service_tier`: `priority`, `flex`, `default`) to price the call in that mode. Anthropic turns fast
+    /// mode on with `speed`, not a service tier, so pass `mode: "fast"` for it. models.dev lists one price per mode;
+    /// past a long-context threshold it goes up by the same factor as the model's own tier price.
+    /// A mode with no listed price gives a ``Cost`` with only ``Cost/mode`` set.
+    public func cost(_ usage: TokenBuckets, mode: String? = nil, serviceTier: String? = nil) -> Cost? {
+        guard let r = resolveMode(mode: mode, serviceTier: serviceTier) else { return pricing?.cost(usage) }
+        guard let listed = r.mode.pricing else { return Cost(mode: r.name) }
+        var c = Self.modePricing(listed, base: pricing).cost(usage)
+        c.mode = r.name
+        return c
+    }
+
+    /// A mode's prices with the model's long-context tiers carried over, each raised by the same factor as the
+    /// model's own tier price, and the model's audio prices scaled the same way when the mode lists none.
+    static func modePricing(_ mode: Pricing, base: Pricing?) -> Pricing {
+        var p = mode
+        p.tiers = []
+        guard let base else { return p }
+        func scaled(_ rate: Double?, _ over: Double?, _ under: Double?) -> Double? {
+            guard let rate, let over, let under, under != 0 else { return nil }
+            return rate * over / under
+        }
+        p.tiers = base.tiers.map { t in
+            PriceTier(
+                above: t.above, input: scaled(mode.input, t.input, base.input),
+                output: scaled(mode.output, t.output, base.output),
+                cacheRead: scaled(mode.cacheRead, t.cacheRead, base.cacheRead),
+                cacheWrite: scaled(mode.cacheWrite, t.cacheWrite, base.cacheWrite),
+                cacheWrite1h: scaled(mode.cacheWrite1h, t.cacheWrite1h, base.cacheWrite1h),
+                cacheWrite12h: scaled(mode.cacheWrite12h, t.cacheWrite12h, base.cacheWrite12h),
+                reasoning: scaled(mode.reasoning, t.reasoning, base.reasoning),
+                inputAudio: scaled(mode.inputAudio, t.inputAudio, base.inputAudio),
+                outputAudio: scaled(mode.outputAudio, t.outputAudio, base.outputAudio)
+            )
+        }
+        if p.inputAudio == nil { p.inputAudio = scaled(base.inputAudio, mode.input, base.input) }
+        if p.outputAudio == nil { p.outputAudio = scaled(base.outputAudio, mode.output, base.output) }
+        return p
     }
 }
 
 extension Catalog {
     /// The cost of `usage` on a model, or nil when the model is unknown or has no prices.
-    public func cost(model id: String, usage: TokenBuckets) -> Cost? {
-        model(id)?.cost(usage)
+    /// `mode` and `serviceTier` work as in ``ModelInfo/cost(_:mode:serviceTier:)``.
+    public func cost(model id: String, usage: TokenBuckets, mode: String? = nil, serviceTier: String? = nil) -> Cost? {
+        model(id)?.cost(usage, mode: mode, serviceTier: serviceTier)
     }
 }

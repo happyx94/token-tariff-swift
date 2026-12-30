@@ -12,7 +12,7 @@ Swift port of the [token-tariff](https://www.npmjs.com/package/token-tariff) npm
 and cost rules.
 
 ```swift
-.package(url: "https://github.com/happyx94/token-tariff-swift", from: "0.1.0")
+.package(url: "https://github.com/happyx94/token-tariff-swift", from: "0.2.0")
 ```
 
 Then add `TokenTariff` to your target. Swift 6.0 or later, macOS 13, iOS 16, tvOS 16, watchOS 9, visionOS 1, Linux
@@ -75,6 +75,26 @@ provider.
 - Long-context tiers (like GPT-5.6 above 272K) price the whole call once the prompt passes the threshold.
 - Audio uses the audio price when listed. Audio counts are part of input and output, not added to them.
 - A field is nil when its price is unknown, and `totalUSD` sums what could be priced.
+
+## Service tiers and fast modes
+
+Some models cost more or less depending on how the call was served: OpenAI priority and flex, Anthropic's fast
+mode, Fireworks priority. models.dev lists these as modes, and they're in `model.modes`. Pass the `service_tier`
+the provider sent back, or a mode name:
+
+```swift
+catalog.cost(model: "openai:gpt-5.5", usage: usage, serviceTier: response.serviceTier)  // "priority" -> fast
+catalog.cost(model: "anthropic:claude-opus-5-5", usage: usage, mode: "fast")
+```
+
+- `mode` wins over `serviceTier`. A `serviceTier` is matched against each mode's `serviceTier`, then its name.
+- "default", "auto", or a tier the model has no mode for, prices at the list price.
+- `cost.mode` says which mode the call was priced in.
+- Some modes are listed with no price (OpenAI's pro reasoning mode, Bedrock ultrafast). For those you get a `Cost`
+  with only `mode` set and `totalUSD` nil, not a list price that would be wrong.
+- models.dev lists one price per mode. Past a long-context threshold, the mode price goes up by the same factor as
+  the model's own tier price. That's an estimate, since providers don't always publish long-context mode prices.
+- Anthropic turns fast mode on with `speed: "fast"`, not a service tier, so pass `mode: "fast"` for those calls.
 
 ## Context window
 
