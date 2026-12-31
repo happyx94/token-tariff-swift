@@ -171,8 +171,8 @@ final class BatchTests: XCTestCase {
     }
 
     func testFactors() {
-        XCTAssertEqual(ModelInfo.batchFactors.keys.sorted(), ["anthropic", "google", "openai"])
-        for p in ["openai", "anthropic", "google"] { XCTAssertEqual(ModelInfo.batchFactors[p], 0.5, p) }
+        XCTAssertEqual(ModelInfo.batchFactors.keys.sorted(), ["anthropic", "google", "mistral", "openai"])
+        for p in ["openai", "anthropic", "google", "mistral"] { XCTAssertEqual(ModelInfo.batchFactors[p], 0.5, p) }
     }
 
     func testEveryOtherPartHalved() throws {
@@ -242,5 +242,64 @@ final class BatchTests: XCTestCase {
         let usage = TokenBuckets(input: 10_000, output: 2_000)
         let list = try XCTUnwrap(cat.cost(model: "anthropic:claude-haiku-4-5", usage: usage)?.totalUSD)
         close(cat.cost(model: "anthropic:claude-haiku-4-5", usage: usage, batch: true)?.totalUSD, list / 2)
+    }
+
+    func testMistralEveryPriceHalved() throws {
+        let pricing = Pricing(input: 0.7, output: 2.1, cacheRead: 0.07)
+        let m = ModelInfo(provider: "mistral", model: "mistral-x", pricing: pricing)
+        let c = try XCTUnwrap(m.cost(TokenBuckets(input: million, output: million, cacheRead: million), batch: true))
+        close(c.inputUSD, 0.35)
+        close(c.outputUSD, 1.05)
+        close(c.cacheReadUSD, 0.035)
+        close(c.totalUSD, 1.435)
+        XCTAssertEqual(c.batch, true)
+    }
+
+    func testVertexGeminiHalvedWithGoogleCacheRules() throws {
+        let pricing = Pricing(input: 1.5, output: 9, cacheRead: 0.15, inputAudio: 3)
+        func at(_ model: String) -> ModelInfo { ModelInfo(provider: "google-vertex", model: model, pricing: pricing) }
+        let usage = TokenBuckets(input: million, output: million, cacheRead: million)
+        let c = try XCTUnwrap(at("gemini-3.5-flash").cost(usage, batch: true))
+        close(c.inputUSD, 0.75)
+        close(c.outputUSD, 4.5)
+        close(c.cacheReadUSD, 0.075)
+        XCTAssertEqual(c.batch, true)
+        // Gemini 2.x: the cache discount wins, no stacking.
+        close(at("gemini-2.5-flash").cost(usage, batch: true)?.cacheReadUSD, 0.15)
+        // Vertex doesn't say for these: no total with cache reads, priced without them.
+        let preview = try XCTUnwrap(at("gemini-3.1-pro-preview").cost(usage, batch: true))
+        XCTAssertNil(preview.totalUSD)
+        XCTAssertEqual(preview.batch, true)
+        let noCache = TokenBuckets(input: million, output: million)
+        let previewNoCache = at("gemini-3.1-pro-preview").cost(noCache, batch: true)
+        close(previewNoCache?.totalUSD, 5.25)
+        // No batch price for cache writes on Vertex.
+        let writeUsage = TokenBuckets(input: million, cacheWrite: million)
+        let writes = try XCTUnwrap(at("gemini-3.5-flash").cost(writeUsage, batch: true))
+        XCTAssertNil(writes.totalUSD)
+        XCTAssertEqual(writes.batch, true)
+        // Audio input halved too.
+        let audio = at("gemini-3.5-flash").cost(TokenBuckets(input: million, inputAudio: million), batch: true)
+        close(audio?.inputAudioUSD, 1.5)
+        XCTAssertNil(ModelInfo.batchFactors["google-vertex"])
+    }
+
+    func testVertexNonGeminiNotBatchPriced() throws {
+        let pricing = Pricing(input: 1, output: 2)
+        for model in [
+            "claude-sonnet-5-6@default", "gemini-3.1-flash-image", "gemini-embedding-001", "gemini-nano-banana-2.1",
+            "meta/llama-4-scout-17b-16e-instruct-maas", "mistral-medium-3",
+        ] {
+            let m = ModelInfo(provider: "google-vertex", model: model, pricing: pricing)
+            let c = try XCTUnwrap(m.cost(TokenBuckets(input: million), batch: true), model)
+            XCTAssertNil(c.totalUSD, model)
+            XCTAssertEqual(c.batch, true, model)
+        }
+        for provider in ["google-vertex-anthropic", "amazon-bedrock"] {
+            let m = ModelInfo(provider: provider, model: "x", pricing: pricing)
+            let c = m.cost(TokenBuckets(input: million), batch: true)
+            XCTAssertNil(c?.totalUSD, provider)
+            XCTAssertEqual(c?.batch, true, provider)
+        }
     }
 }

@@ -166,10 +166,13 @@ extension ModelInfo {
     }
 
     /// Batch API price factor by provider id, from each provider's pricing docs. OpenAI's Batch API, Anthropic's
-    /// Message Batches and Gemini's Batch Mode bill every token at half the standard price, cache reads and writes
-    /// included.
-    /// Cache reads on Gemini 2.x, gemini-3-flash-preview and gemini-3.1-pro-preview keep the standard cache price.
-    public static let batchFactors: [String: Double] = ["openai": 0.5, "anthropic": 0.5, "google": 0.5]
+    /// Message Batches, Gemini's Batch Mode and Mistral's Batch API bill every token at half the standard price, cache
+    /// reads and writes included.
+    /// On `google`, cache reads on Gemini 2.x, gemini-3-flash-preview and gemini-3.1-pro-preview keep the standard
+    /// cache price.
+    /// Gemini on Vertex (`google-vertex`) is halved too but isn't listed here, since that provider also serves models
+    /// with other batch prices.
+    public static let batchFactors: [String: Double] = ["openai": 0.5, "anthropic": 0.5, "google": 0.5, "mistral": 0.5]
 
     /// Gemini models whose batch cache reads cost the standard cache price, since the batch and cache discounts
     /// don't stack. Google's pricing page lists "Same as Standard" for these, and Gemini 2.x cache hits take
@@ -180,18 +183,37 @@ extension ModelInfo {
         "gemini-pro-latest",
     ]
 
-    /// Batch factor for cache reads: `factor`, or 1 where the discounts don't stack.
-    func batchCacheReadFactor(_ factor: Double) -> Double {
-        guard provider == "google" else { return factor }
+    private var geminiID: String {
         var id = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
         if id.hasPrefix("models/") { id.removeFirst("models/".count) }
-        if keepsFullCachePrice(id) { return 1 }
-        return factor
+        return id
     }
 
-    private func keepsFullCachePrice(_ id: String) -> Bool {
-        if Self.geminiBatchFullCache.contains(id) || id == "gemini-2" { return true }
-        return id.hasPrefix("gemini-2.") || id.hasPrefix("gemini-2-")
+    /// A Gemini text model on Vertex, which Google bills at half price in batch mode. Image, embedding and partner
+    /// models on Vertex (Claude, Llama, Mistral and others) have their own batch prices, or none.
+    var isVertexGeminiText: Bool {
+        guard provider == "google-vertex" else { return false }
+        let id = geminiID
+        guard id.hasPrefix("gemini-") else { return false }
+        return !["image", "embedding", "banana", "live", "tts", "transcribe"].contains { id.contains($0) }
+    }
+
+    /// The batch factor for this model, or nil when there is no batch price for it.
+    var batchFactor: Double? {
+        if let f = Self.batchFactors[provider] { return f }
+        return isVertexGeminiText ? 0.5 : nil
+    }
+
+    /// Batch factor for cache reads: `factor`, or 1 where the discounts don't stack. Nil where the docs don't say:
+    /// Vertex only says the discounts stack on Gemini 3 and later "for supported models", so the models Google's own
+    /// API lists as not stacking get no batch cache price there.
+    func batchCacheReadFactor(_ factor: Double) -> Double? {
+        let vertex = isVertexGeminiText
+        guard provider == "google" || vertex else { return factor }
+        let id = geminiID
+        if id == "gemini-2" || id.hasPrefix("gemini-2.") || id.hasPrefix("gemini-2-") { return 1 }
+        if Self.geminiBatchFullCache.contains(id) { return vertex ? nil : 1 }
+        return factor
     }
 
     /// A mode or a non-standard service tier was asked for.
@@ -210,21 +232,29 @@ extension ModelInfo {
     /// A mode with no listed price gives a ``Cost`` with only ``Cost/mode`` set.
     ///
     /// Pass `batch: true` for a call made through the provider's batch API. It is priced with the provider's factor
-    /// in ``batchFactors``. A provider with no factor, or a batch call that also asks for a mode or a non-standard
-    /// service tier, gives a ``Cost`` with ``Cost/batch`` set (plus ``Cost/mode`` when it resolved) and no total.
+    /// in ``batchFactors``, or at half price for Gemini on Vertex. A Vertex batch call with cache writes gives no
+    /// total, since Vertex lists no batch cache write price. A provider with no factor, or a batch call that also asks
+    /// for a mode or a non-standard service tier, gives a ``Cost`` with ``Cost/batch`` set (plus ``Cost/mode`` when it
+    /// resolved) and no total.
     public func cost(_ usage: TokenBuckets, mode: String? = nil, serviceTier: String? = nil, batch: Bool = false) -> Cost? {
         let r = resolveMode(mode: mode, serviceTier: serviceTier)
         if batch && (pricing != nil || r?.mode.pricing != nil) {
-            if Self.batchFactors[provider] == nil || Self.asksForTier(mode: mode, serviceTier: serviceTier) {
+            if batchFactor == nil || Self.asksForTier(mode: mode, serviceTier: serviceTier) {
                 return Cost(mode: r?.name, batch: true)
             }
         }
-        let factor = batch ? Self.batchFactors[provider] : nil
+        let factor = batch ? batchFactor : nil
         func batched(_ c: Cost, _ priced: Pricing) -> Cost {
             guard let factor else { return c }
+            // Vertex lists no batch cache write price, and doesn't say whether cache reads stack on some models.
+            if isVertexGeminiText && usage.cacheWrite > 0 { return Cost(mode: c.mode, batch: true) }
             var b = c.scaled(by: factor)
             // With no cache price listed, cache reads cost the input price, so they get the batch cut like input.
-            let cacheFactor = priced.listsCacheRead(usage) ? batchCacheReadFactor(factor) : factor
+            guard let cacheFactor = priced.listsCacheRead(usage) ? batchCacheReadFactor(factor) : factor else {
+                if usage.cacheRead > 0 { return Cost(mode: c.mode, batch: true) }
+                b.batch = true
+                return b
+            }
             if cacheFactor != factor, let read = c.cacheReadUSD {
                 b.cacheReadUSD = read * cacheFactor
                 let parts = [b.inputUSD, b.outputUSD, b.reasoningUSD, b.cacheReadUSD, b.cacheWriteUSD].compactMap { $0 }
