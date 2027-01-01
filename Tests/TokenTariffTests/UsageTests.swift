@@ -37,12 +37,63 @@ final class UsageTests: XCTestCase {
         XCTAssertEqual(b, TokenBuckets(input: 100, output: 10, cacheRead: 400))
     }
 
+    func testXAIChatReasoningApartFromCompletion() throws {
+        // Example response in xAI's API reference.
+        let b = try buckets(#"""
+            {"prompt_tokens": 32, "completion_tokens": 9, "total_tokens": 135,
+             "prompt_tokens_details": {"text_tokens": 32, "audio_tokens": 0, "image_tokens": 0, "cached_tokens": 6},
+             "completion_tokens_details": {"reasoning_tokens": 94, "audio_tokens": 0,
+               "accepted_prediction_tokens": 0, "rejected_prediction_tokens": 0}}
+            """#)
+        XCTAssertEqual(b, TokenBuckets(input: 26, output: 9, reasoning: 94, cacheRead: 6))
+        XCTAssertEqual(b.totalTokens, 135)
+        // Also when there is less reasoning than visible output.
+        let long = #""prompt_tokens": 100, "completion_tokens": 500, "completion_tokens_details": {"reasoning_tokens": 200}"#
+        XCTAssertEqual(try buckets("{\(long), \"total_tokens\": 800}"), TokenBuckets(input: 100, output: 500, reasoning: 200))
+        // OpenAI's total_tokens is prompt plus completion, so its reasoning stays inside completion_tokens.
+        XCTAssertEqual(try buckets("{\(long), \"total_tokens\": 600}"), TokenBuckets(input: 100, output: 300, reasoning: 200))
+        // Without total_tokens, reasoning is taken as part of completion_tokens.
+        XCTAssertEqual(try buckets("{\(long)}"), TokenBuckets(input: 100, output: 300, reasoning: 200))
+        // No reasoning: both readings agree.
+        XCTAssertEqual(
+            try buckets(#"{"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15}"#),
+            TokenBuckets(input: 10, output: 5)
+        )
+    }
+
     func testOpenAIResponses() throws {
         let b = try buckets(#"""
             {"input_tokens": 2000, "output_tokens": 500, "total_tokens": 2500,
              "input_tokens_details": {"cached_tokens": 1500}, "output_tokens_details": {"reasoning_tokens": 300}}
             """#)
         XCTAssertEqual(b, TokenBuckets(input: 500, output: 200, reasoning: 300, cacheRead: 1500))
+    }
+
+    func testDashScopeCacheCountsInPromptTokensDetails() throws {
+        // Example response in Alibaba's context cache docs.
+        let image = try buckets(#"""
+            {"input_tokens": 1062, "output_tokens": 23, "total_tokens": 1085,
+             "input_tokens_details": {"text_tokens": 36, "image_tokens": 1026},
+             "output_tokens_details": {"reasoning_tokens": 19}, "image_tokens": 1026,
+             "prompt_tokens_details": {"cached_tokens": 1024}}
+            """#)
+        XCTAssertEqual(image, TokenBuckets(input: 38, output: 4, reasoning: 19, cacheRead: 1024))
+        // The other details are optional. Input counts from the explicit cache example: a write, then a read.
+        let text = #""input_tokens": 1808, "output_tokens": 3, "total_tokens": 1811"#
+        XCTAssertEqual(
+            try buckets("{\(text), \"prompt_tokens_details\": {\"cached_tokens\": 0, \"cache_creation_input_tokens\": 1779}}"),
+            TokenBuckets(input: 29, output: 3, cacheWrite: 1779)
+        )
+        XCTAssertEqual(
+            try buckets("{\(text), \"prompt_tokens_details\": {\"cached_tokens\": 1779, \"cache_creation_input_tokens\": 0}}"),
+            TokenBuckets(input: 29, output: 3, cacheRead: 1779)
+        )
+        // Alibaba's Anthropic-compatible API repeats the reads there, and its input_tokens leaves them out.
+        let anthropic = try buckets(#"""
+            {"input_tokens": 38, "output_tokens": 37, "cache_creation_input_tokens": 0,
+             "cache_read_input_tokens": 1024, "prompt_tokens_details": {"cached_tokens": 1024}}
+            """#)
+        XCTAssertEqual(anthropic, TokenBuckets(input: 38, output: 37, cacheRead: 1024))
     }
 
     func testOpenAIRealtime() throws {

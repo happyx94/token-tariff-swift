@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+- Fix: raw xAI chat completions usage lost output tokens. xAI counts reasoning apart from `completion_tokens` and
+  adds both into `total_tokens`, but the reasoning was taken out of `completion_tokens` as it is for OpenAI. The
+  example in xAI's API reference (9 completion, 94 reasoning) came out as 0 output tokens instead of 9. Reasoning is
+  now counted on top when `total_tokens` is the sum of prompt, completion and reasoning. Thanks @am2rican5 (ported
+  from token-tariff#4).
+- Fix: cached tokens in Alibaba DashScope usage were billed at the full input price. DashScope puts its cache reads
+  and writes in `prompt_tokens_details` (`cached_tokens`, `cache_creation_input_tokens`), next to an `input_tokens`
+  that includes both, and they weren't read there. The example in Alibaba's context cache docs (1,062 input, 1,024 of
+  them cached) came out as 1,062 uncached input tokens instead of 38. Usage from Alibaba's OpenAI- and
+  Anthropic-compatible APIs is read as before. Thanks @am2rican5 (ported from token-tariff#5).
+
 ## 0.3.3
 
 - Batch pricing for Mistral and for Gemini on Vertex. Mistral's batch docs and FAQ (read 2026-12-31) say batch requests

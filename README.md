@@ -48,8 +48,8 @@ old copy with `isStale` set, so an app keeps working offline. Use `ModelsDev.fet
 
 | Source | Fields |
 | --- | --- |
-| OpenAI chat completions, DeepSeek, OpenRouter, Groq, Mistral | `prompt_tokens`, `prompt_tokens_details`, `completion_tokens_details` |
-| OpenAI responses | `input_tokens_details.cached_tokens`, `output_tokens_details.reasoning_tokens` |
+| OpenAI chat completions, DeepSeek, OpenRouter, xAI, Groq, Mistral | `prompt_tokens`, `prompt_tokens_details`, `completion_tokens_details` |
+| OpenAI responses, Alibaba DashScope | `input_tokens_details.cached_tokens` (DashScope: `prompt_tokens_details`), `output_tokens_details.reasoning_tokens` |
 | OpenAI Realtime and transcription | `input_token_details`, `output_token_details` |
 | Anthropic | `cache_read_input_tokens`, `cache_creation_input_tokens`, `cache_creation.ephemeral_1h_input_tokens` |
 | Gemini and Vertex | `promptTokenCount`, `thoughtsTokenCount`, `cachedContentTokenCount`, modality details |

@@ -53,8 +53,8 @@ public struct TokenBuckets: Sendable, Equatable, Codable {
 
     /// Reads a provider's usage object.
     ///
-    /// Supported: OpenAI chat completions (and most OpenAI-compatible APIs, DeepSeek, OpenRouter),
-    /// OpenAI responses, OpenAI Realtime `response.done` and token-billed transcription,
+    /// Supported: OpenAI chat completions (and most OpenAI-compatible APIs, DeepSeek, OpenRouter, xAI),
+    /// OpenAI responses (also Alibaba DashScope), OpenAI Realtime `response.done` and token-billed transcription,
     /// Anthropic messages, Gemini `usageMetadata` (also the Live API) and Amazon Bedrock Converse.
     /// Each shape is unpacked with its own rules, so cached input and reasoning tokens are not billed twice.
     /// Anything else is read as explicit buckets (`input`, `output`, `cacheReads`, `cacheWrites`, `reasoningTokens`).
@@ -79,7 +79,7 @@ public struct TokenBuckets: Sendable, Equatable, Codable {
             return
         }
 
-        // OpenAI chat completions (also DeepSeek, OpenRouter and most OpenAI-compatible APIs).
+        // OpenAI chat completions (also DeepSeek, OpenRouter, xAI and most OpenAI-compatible APIs).
         if u.has("prompt_tokens", "completion_tokens") {
             let pd = u["prompt_tokens_details"]
             let cd = u["completion_tokens_details"]
@@ -90,9 +90,13 @@ public struct TokenBuckets: Sendable, Equatable, Codable {
             let w12h = n(wd, "ttl_12h_tokens") ?? 0
             cacheWrite = max(n(pd, "cache_write_tokens") ?? 0, Self.add(w30m, w12h))
             setLong(oneHour: 0, twelveHours: w12h)
-            input = max(0, (n(u, "prompt_tokens") ?? 0) - cacheRead - cacheWrite)
+            let prompt = n(u, "prompt_tokens") ?? 0
+            input = max(0, prompt - cacheRead - cacheWrite)
             reasoning = n(cd, "reasoning_tokens") ?? 0
-            output = max(0, (n(u, "completion_tokens") ?? 0) - reasoning)
+            let completion = n(u, "completion_tokens") ?? 0
+            // xAI counts reasoning apart from completion_tokens, and total_tokens then adds up all three.
+            let separate = n(u, "total_tokens") == Self.add(Self.add(prompt, completion), reasoning)
+            output = separate ? completion : max(0, completion - reasoning)
             // Chat usage doesn't say whether cached tokens were audio, so audio is taken as uncached.
             setAudio(input: n(pd, "audio_tokens") ?? 0, output: n(cd, "audio_tokens") ?? 0)
             return
@@ -124,16 +128,19 @@ public struct TokenBuckets: Sendable, Equatable, Codable {
         }
 
         // OpenAI responses: input_tokens includes cache reads and writes, output_tokens includes reasoning.
-        // Anthropic usage can carry output_tokens_details too, so its cache fields win.
+        // Alibaba's DashScope API counts the same way, but puts the cache counts in prompt_tokens_details.
+        // Anthropic usage can carry output_tokens_details too, and prompt_tokens_details on Alibaba's
+        // Anthropic-compatible API, so its cache fields win.
         let anthropicCache = u.has("cache_creation_input_tokens", "cache_read_input_tokens", "cache_creation")
-        if u.has("input_tokens_details") || (u.has("output_tokens_details") && !anthropicCache) {
+        if u.has("input_tokens_details") || (u.has("output_tokens_details", "prompt_tokens_details") && !anthropicCache) {
             let inD = u["input_tokens_details"]
+            let pd = u["prompt_tokens_details"]
             let outD = u["output_tokens_details"]
             let wd = inD?["cache_write_tokens_details"]
-            cacheRead = n(inD, "cached_tokens") ?? 0
+            cacheRead = n(inD, "cached_tokens") ?? n(pd, "cached_tokens") ?? 0
             let w30m = n(wd, "ttl_30m_tokens") ?? 0
             let w12h = n(wd, "ttl_12h_tokens") ?? 0
-            cacheWrite = max(n(inD, "cache_write_tokens") ?? 0, Self.add(w30m, w12h))
+            cacheWrite = max(n(inD, "cache_write_tokens") ?? n(pd, "cache_creation_input_tokens") ?? 0, Self.add(w30m, w12h))
             setLong(oneHour: 0, twelveHours: w12h)
             input = max(0, (n(u, "input_tokens") ?? 0) - cacheRead - cacheWrite)
             reasoning = n(outD, "reasoning_tokens") ?? 0
