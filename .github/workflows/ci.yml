@@ -35,7 +35,7 @@ jobs:
       - name: Check the tests ran
         shell: bash
         run: |
-          for suite in CatalogTests UsageTests CostTests ContextTests FetchTests ModesTests BatchTests BatchParityTests; do
+          for suite in CatalogTests UsageTests ReportedTests CostTests ContextTests FetchTests ModesTests BatchTests BatchParityTests; do
             grep -q "Test Suite '$suite' passed" test.log || { echo "$suite did not run"; exit 1; }
           done
 

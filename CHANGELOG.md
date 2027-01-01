@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.0
+
+- `ReportedCost` reads the dollar amounts a gateway returns in a usage object (OpenRouter's `cost`,
+  `cost_details.upstream_inference_cost` and `is_byok`, Vercel AI Gateway's `market_cost`), separate from the catalog
+  estimate in `Cost.totalUSD`. A reported zero stays zero, so a BYOK call that OpenRouter bills at 0 still shows the
+  upstream charge. Ported from token-tariff's `reported` usage parser. Thanks @charliesheep7 (#7).
+
 ## 0.4.0
 
 - Batch pricing for Groq and xAI. Groq's batch docs (read 2027-01-01) give batch jobs 50% off and say the discount

@@ -12,7 +12,7 @@ Swift port of the [token-tariff](https://www.npmjs.com/package/token-tariff) npm
 and cost rules.
 
 ```swift
-.package(url: "https://github.com/happyx94/token-tariff-swift", from: "0.4.0")
+.package(url: "https://github.com/happyx94/token-tariff-swift", from: "0.5.0")
 ```
 
 Then add `TokenTariff` to your target. Swift 6.0 or later, macOS 13, iOS 16, tvOS 16, watchOS 9, visionOS 1, Linux
@@ -56,6 +56,21 @@ old copy with `isStale` set, so an app keeps working offline. Use `ModelsDev.fet
 | Bedrock Converse | `inputTokens`, `cacheReadInputTokens`, `cacheDetails` |
 
 You can also build one yourself: `TokenBuckets(input: 1200, output: 300, cacheRead: 5000)`. Buckets add with `+`.
+
+## Reported costs
+
+Pass the same usage object to `TokenBuckets` and `ReportedCost` to compare a gateway's figures with your
+catalog estimate. For example, a gateway can report zero while your own provider key incurs a charge.
+
+```swift
+let usage = Data(#"{"cost":0,"is_byok":true,"cost_details":{"upstream_inference_cost":0.0012}}"#.utf8)
+let report = try ReportedCost(usageJSON: usage)
+// report?.totalUSD == 0, report?.upstreamUSD == 0.0012, report?.byok == true
+```
+
+`marketUSD` reads the market price when supplied. Missing amounts stay nil. If all three amounts are
+missing or invalid, the initializer returns nil. These amounts can overlap. Keep them separate from
+each other and from `Cost.totalUSD`, which still uses catalog prices.
 
 ## Model ids
 

@@ -51,3 +51,4 @@ and flex or Anthropic's fast mode, and `batch: true` for a call made through a b
 - ``Pricing``
 - ``PriceTier``
 - ``Cost``
+- ``ReportedCost``
