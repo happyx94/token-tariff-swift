@@ -85,10 +85,11 @@ public struct TokenBuckets: Sendable, Equatable, Codable {
             let cd = u["completion_tokens_details"]
             cacheRead = n(pd, "cached_tokens") ?? n(u, "prompt_cache_hit_tokens") ?? 0
             // Cache writes are part of prompt_tokens, apart from cached_tokens.
+            // Alibaba names them cache_creation_input_tokens; Qwen4 sends the same count under both names.
             let wd = pd?["cache_write_tokens_details"]
             let w30m = n(wd, "ttl_30m_tokens") ?? 0
             let w12h = n(wd, "ttl_12h_tokens") ?? 0
-            cacheWrite = max(n(pd, "cache_write_tokens") ?? 0, Self.add(w30m, w12h))
+            cacheWrite = max(n(pd, "cache_write_tokens") ?? n(pd, "cache_creation_input_tokens") ?? 0, Self.add(w30m, w12h))
             setLong(oneHour: 0, twelveHours: w12h)
             let prompt = n(u, "prompt_tokens") ?? 0
             input = max(0, prompt - cacheRead - cacheWrite)

@@ -12,7 +12,7 @@ Swift port of the [token-tariff](https://www.npmjs.com/package/token-tariff) npm
 and cost rules.
 
 ```swift
-.package(url: "https://github.com/happyx94/token-tariff-swift", from: "0.5.0")
+.package(url: "https://github.com/happyx94/token-tariff-swift", from: "0.5.1")
 ```
 
 Then add `TokenTariff` to your target. Swift 6.0 or later, macOS 13, iOS 16, tvOS 16, watchOS 9, visionOS 1, Linux

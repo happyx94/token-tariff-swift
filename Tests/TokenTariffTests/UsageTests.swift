@@ -124,6 +124,26 @@ final class UsageTests: XCTestCase {
         XCTAssertEqual(anthropic, TokenBuckets(input: 38, output: 37, cacheRead: 1024))
     }
 
+    func testAlibabaChatCacheCreationInputTokens() throws {
+        // Input counts from the billing example in Alibaba's context cache docs: 1,722 read, 420 written, 24 neither.
+        func usage(_ extra: String) throws -> TokenBuckets {
+            try buckets("""
+                {"prompt_tokens": 2166, "completion_tokens": 3, "total_tokens": 2169,
+                 "prompt_tokens_details": {"cached_tokens": 1722, "cache_creation": {"ephemeral_5m_input_tokens": 420},
+                   "cache_creation_input_tokens": 420, "cache_type": "ephemeral"\(extra)}}
+                """)
+        }
+        let want = TokenBuckets(input: 24, output: 3, cacheRead: 1722, cacheWrite: 420)
+        XCTAssertEqual(try usage(""), want)
+        // Qwen4 repeats the same count as cache_write_tokens.
+        XCTAssertEqual(try usage(#", "cache_write_tokens": 420"#), want)
+        // cache_write_tokens wins when both are sent, so the writes are never counted twice.
+        XCTAssertEqual(
+            try usage(#", "cache_write_tokens": 400"#),
+            TokenBuckets(input: 44, output: 3, cacheRead: 1722, cacheWrite: 400)
+        )
+    }
+
     func testOpenAIRealtime() throws {
         let b = try buckets(#"""
             {"total_tokens": 1500, "input_tokens": 1000, "output_tokens": 500,

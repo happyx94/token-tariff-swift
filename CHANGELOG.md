@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.5.1
+
+- Fix: cache writes in Alibaba's OpenAI-compatible chat completions usage were billed at the input price. Qwen models
+  before Qwen4 report them only as `prompt_tokens_details.cache_creation_input_tokens`, which wasn't read there.
+  Alibaba bills explicit cache writes at 125% of the input price, so those calls came out low. Qwen4 also sends
+  `cache_write_tokens` and is read as before. Ported from token-tariff 0.12.2. Thanks @am2rican5 (token-tariff#9).
+
 ## 0.5.0
 
 - `ReportedCost` reads the dollar amounts a gateway returns in a usage object (OpenRouter's `cost`,
