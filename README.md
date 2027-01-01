@@ -57,6 +57,21 @@ old copy with `isStale` set, so an app keeps working offline. Use `ModelsDev.fet
 
 You can also build one yourself: `TokenBuckets(input: 1200, output: 300, cacheRead: 5000)`. Buckets add with `+`.
 
+## Reported costs
+
+Pass the same usage object to `TokenBuckets` and `ReportedCost` to compare a gateway's figures with your
+catalog estimate. For example, a gateway can report zero while your own provider key incurs a charge.
+
+```swift
+let usage = Data(#"{"cost":0,"is_byok":true,"cost_details":{"upstream_inference_cost":0.0012}}"#.utf8)
+let report = try ReportedCost(usageJSON: usage)
+// report?.totalUSD == 0, report?.upstreamUSD == 0.0012, report?.byok == true
+```
+
+`marketUSD` reads the market price when supplied. Missing amounts stay nil. If all three amounts are
+missing or invalid, the initializer returns nil. These amounts can overlap. Keep them separate from
+each other and from `Cost.totalUSD`, which still uses catalog prices.
+
 ## Model ids
 
 `catalog.model(_:)` accepts `provider:model`, `provider/model`, bare ids (`gpt-4o` finds OpenAI's, not a
