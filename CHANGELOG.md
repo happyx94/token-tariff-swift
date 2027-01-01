@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.4.0
 
 - Batch pricing for Groq and xAI. Groq's batch docs (read 2027-01-01) give batch jobs 50% off and say the discount
   doesn't stack with prompt caching: every batch token is billed at half the standard rate regardless of cache status.
