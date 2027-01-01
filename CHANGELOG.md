@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.4
 
 - Fix: raw xAI chat completions usage lost output tokens. xAI counts reasoning apart from `completion_tokens` and
   adds both into `total_tokens`, but the reasoning was taken out of `completion_tokens` as it is for OpenAI. The
