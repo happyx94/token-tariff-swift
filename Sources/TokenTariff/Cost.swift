@@ -55,6 +55,18 @@ public struct Cost: Sendable, Equatable, Codable {
 }
 
 extension Pricing {
+    /// These prices with no cache read price, so cache reads cost the input price (long-context tiers included).
+    var withoutCacheReadPrice: Pricing {
+        var p = self
+        p.cacheRead = nil
+        p.tiers = tiers.map { t in
+            var t = t
+            t.cacheRead = nil
+            return t
+        }
+        return p
+    }
+
     /// Whether a cache read price is listed for `usage` (in its long-context tier or at the top level), rather than
     /// cache reads falling back to the input price.
     func listsCacheRead(_ usage: TokenBuckets) -> Bool {
@@ -170,9 +182,21 @@ extension ModelInfo {
     /// reads and writes included.
     /// On `google`, cache reads on Gemini 2.x, gemini-3-flash-preview and gemini-3.1-pro-preview keep the standard
     /// cache price.
-    /// Gemini on Vertex (`google-vertex`) is halved too but isn't listed here, since that provider also serves models
-    /// with other batch prices.
-    public static let batchFactors: [String: Double] = ["openai": 0.5, "anthropic": 0.5, "google": 0.5, "mistral": 0.5]
+    /// Groq bills every batch token at half the standard price, and its cache discount doesn't stack, so a cached
+    /// token in a batch costs half the input price.
+    /// Gemini on Vertex (`google-vertex`) is halved too, and xAI takes 20% off the models in ``xaiBatchModels``.
+    /// Neither is listed here, since both providers also serve models with other batch prices or none.
+    public static let batchFactors: [String: Double] = [
+        "openai": 0.5, "anthropic": 0.5, "google": 0.5, "mistral": 0.5, "groq": 0.5,
+    ]
+
+    /// xAI models with a batch discount: 20% off every token type, cached and reasoning tokens included. xAI's
+    /// pricing page says models not on its list have no batch discount, so any other xAI model gets a ``Cost`` with
+    /// ``Cost/batch`` set and no total.
+    public static let xaiBatchModels: Set<String> = [
+        "grok-4.7", "grok-4.6", "grok-4.5", "grok-4.3",
+        "grok-4.20-multi-agent-0309", "grok-4.20-0309-reasoning", "grok-4.20-0309-non-reasoning",
+    ]
 
     /// Gemini models whose batch cache reads cost the standard cache price, since the batch and cache discounts
     /// don't stack. Google's pricing page lists "Same as Standard" for these, and Gemini 2.x cache hits take
@@ -201,6 +225,10 @@ extension ModelInfo {
     /// The batch factor for this model, or nil when there is no batch price for it.
     var batchFactor: Double? {
         if let f = Self.batchFactors[provider] { return f }
+        if provider == "xai" {
+            return Self.xaiBatchModels.contains(model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+                ? 0.8 : nil
+        }
         return isVertexGeminiText ? 0.5 : nil
     }
 
@@ -232,10 +260,10 @@ extension ModelInfo {
     /// A mode with no listed price gives a ``Cost`` with only ``Cost/mode`` set.
     ///
     /// Pass `batch: true` for a call made through the provider's batch API. It is priced with the provider's factor
-    /// in ``batchFactors``, or at half price for Gemini on Vertex. A Vertex batch call with cache writes gives no
-    /// total, since Vertex lists no batch cache write price. A provider with no factor, or a batch call that also asks
-    /// for a mode or a non-standard service tier, gives a ``Cost`` with ``Cost/batch`` set (plus ``Cost/mode`` when it
-    /// resolved) and no total.
+    /// in ``batchFactors``, at half price for Gemini on Vertex, or 20% off for the xAI models in ``xaiBatchModels``.
+    /// A Vertex batch call with cache writes gives no total, since Vertex lists no batch cache write price. A provider
+    /// with no factor, or a batch call that also asks for a mode or a non-standard service tier, gives a ``Cost`` with
+    /// ``Cost/batch`` set (plus ``Cost/mode`` when it resolved) and no total.
     public func cost(_ usage: TokenBuckets, mode: String? = nil, serviceTier: String? = nil, batch: Bool = false) -> Cost? {
         let r = resolveMode(mode: mode, serviceTier: serviceTier)
         if batch && (pricing != nil || r?.mode.pricing != nil) {
@@ -257,6 +285,12 @@ extension ModelInfo {
             }
             if cacheFactor != factor, let read = c.cacheReadUSD {
                 b.cacheReadUSD = read * cacheFactor
+                let parts = [b.inputUSD, b.outputUSD, b.reasoningUSD, b.cacheReadUSD, b.cacheWriteUSD].compactMap { $0 }
+                b.totalUSD = parts.isEmpty ? nil : parts.reduce(0, +)
+            }
+            // Groq: "All batch tokens are billed at the 50% batch rate regardless of cache status."
+            if provider == "groq", usage.cacheRead > 0 {
+                b.cacheReadUSD = priced.withoutCacheReadPrice.cost(usage).cacheReadUSD.map { $0 * factor }
                 let parts = [b.inputUSD, b.outputUSD, b.reasoningUSD, b.cacheReadUSD, b.cacheWriteUSD].compactMap { $0 }
                 b.totalUSD = parts.isEmpty ? nil : parts.reduce(0, +)
             }

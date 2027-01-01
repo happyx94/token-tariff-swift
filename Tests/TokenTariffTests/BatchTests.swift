@@ -171,8 +171,9 @@ final class BatchTests: XCTestCase {
     }
 
     func testFactors() {
-        XCTAssertEqual(ModelInfo.batchFactors.keys.sorted(), ["anthropic", "google", "mistral", "openai"])
-        for p in ["openai", "anthropic", "google", "mistral"] { XCTAssertEqual(ModelInfo.batchFactors[p], 0.5, p) }
+        XCTAssertEqual(ModelInfo.batchFactors.keys.sorted(), ["anthropic", "google", "groq", "mistral", "openai"])
+        for p in ["openai", "anthropic", "google", "mistral", "groq"] { XCTAssertEqual(ModelInfo.batchFactors[p], 0.5, p) }
+        XCTAssertNil(ModelInfo.batchFactors["xai"])
     }
 
     func testEveryOtherPartHalved() throws {
@@ -301,5 +302,55 @@ final class BatchTests: XCTestCase {
             XCTAssertNil(c?.totalUSD, provider)
             XCTAssertEqual(c?.batch, true, provider)
         }
+    }
+
+    func testGroqHalvedAndCacheReadsPayBatchInputRate() throws {
+        let m = ModelInfo(
+            provider: "groq", model: "openai/gpt-oss-120b", pricing: Pricing(input: 0.15, output: 0.6, cacheRead: 0.075))
+        let usage = TokenBuckets(input: million, output: million, cacheRead: million)
+        let c = try XCTUnwrap(m.cost(usage, batch: true))
+        close(c.inputUSD, 0.075)
+        close(c.outputUSD, 0.3)
+        // Groq: "All batch tokens are billed at the 50% batch rate regardless of cache status."
+        close(c.cacheReadUSD, 0.075)
+        close(c.totalUSD, 0.45)
+        XCTAssertEqual(c.batch, true)
+        // Without batch, cache reads keep the cache price.
+        close(m.cost(usage)?.cacheReadUSD, 0.075)
+        close(m.cost(TokenBuckets(cacheRead: 2 * million))?.cacheReadUSD, 0.15)
+        close(m.cost(TokenBuckets(cacheRead: 2 * million), batch: true)?.cacheReadUSD, 0.15)
+    }
+
+    func testGroqBatchCacheReadsUseLongContextInputRate() throws {
+        let pricing = Pricing(
+            input: 1, output: 2, cacheRead: 0.5, tiers: [PriceTier(above: 200_000, input: 3, output: 6, cacheRead: 1.5)])
+        let m = ModelInfo(provider: "groq", model: "big", pricing: pricing)
+        let c = try XCTUnwrap(m.cost(TokenBuckets(input: 100_000, cacheRead: 200_000), batch: true))
+        close(c.cacheReadUSD, 200_000 * 3 * 0.5 / Double(million))
+        close(c.inputUSD, 100_000 * 3 * 0.5 / Double(million))
+    }
+
+    func testXAIListedModels20PercentOffOthersNoTotal() throws {
+        let pricing = Pricing(
+            input: 2, output: 6, cacheRead: 0.5, tiers: [PriceTier(above: 200_000, input: 4, output: 12, cacheRead: 1)])
+        func at(_ model: String) -> ModelInfo { ModelInfo(provider: "xai", model: model, pricing: pricing) }
+        let k = 100_000
+        let c = try XCTUnwrap(at("grok-4.7").cost(TokenBuckets(input: k, output: k, reasoning: k, cacheRead: k), batch: true))
+        close(c.inputUSD, 0.16)
+        close(c.outputUSD, 0.48)
+        close(c.cacheReadUSD, 0.04)
+        close(c.reasoningUSD, 0.48)
+        close(c.totalUSD, 1.16)
+        XCTAssertEqual(c.batch, true)
+        // Past the long-context threshold the long-context rates get the same cut.
+        close(at("grok-4.3").cost(TokenBuckets(input: 300_000), batch: true)?.inputUSD, 300_000 * 4 * 0.8 / Double(million))
+        close(at(" Grok-4.20-0309-Reasoning ").cost(TokenBuckets(input: k), batch: true)?.totalUSD, 0.16)
+        for model in ["grok-code-fast-1", "grok-imagine-image", "grok-5-beta"] {
+            XCTAssertEqual(at(model).cost(TokenBuckets(input: million), batch: true), Cost(batch: true), model)
+        }
+        XCTAssertEqual(ModelInfo.xaiBatchModels.count, 7)
+        XCTAssertTrue(ModelInfo.xaiBatchModels.contains("grok-4.20-multi-agent-0309"))
+        let catalog = Catalog(models: [at("grok-4.6")])
+        close(catalog.cost(model: "xai:grok-4.6", usage: TokenBuckets(input: k), batch: true)?.totalUSD, 0.16)
     }
 }

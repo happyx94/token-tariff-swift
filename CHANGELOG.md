@@ -1,5 +1,16 @@
 # Changelog
 
+## Unreleased
+
+- Batch pricing for Groq and xAI. Groq's batch docs (read 2027-01-01) give batch jobs 50% off and say the discount
+  doesn't stack with prompt caching: every batch token is billed at half the standard rate regardless of cache status.
+  So Groq batch calls are halved, and cache reads in a batch cost half the input price. xAI's pricing page (updated
+  2026-12-17) takes 20% off every token type on `grok-4.7`, `grok-4.6`, `grok-4.5`, `grok-4.3`,
+  `grok-4.20-multi-agent-0309`, `grok-4.20-0309-reasoning` and `grok-4.20-0309-non-reasoning`, and says other models
+  have no batch discount. Those models now get 80% of the list price in a batch, long-context rates included; other
+  xAI models still give a `Cost` with `batch` set and no total. `ModelInfo.batchFactors` gains `groq`, and the xAI
+  list is `ModelInfo.xaiBatchModels`. Ported from token-tariff 0.12.0.
+
 ## 0.3.5
 
 - Fix: audio input in raw Mistral chat completions usage was undercounted. Mistral's API reference says

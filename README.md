@@ -98,8 +98,9 @@ catalog.cost(model: "anthropic:claude-opus-5-5", usage: usage, mode: "fast")
 
 ## Batch API calls
 
-OpenAI's Batch API, Anthropic's Message Batches, Gemini's Batch Mode, Mistral's Batch API and Gemini batch inference on
-Vertex bill half the list price. Pass `batch: true` for those calls:
+OpenAI's Batch API, Anthropic's Message Batches, Gemini's Batch Mode, Mistral's and Groq's Batch APIs and Gemini batch
+inference on Vertex bill half the list price, and xAI's Batch API takes 20% off some Grok models. Pass `batch: true` for
+those calls:
 
 ```swift
 catalog.cost(model: "anthropic:claude-haiku-4.5", usage: usage, batch: true)
@@ -108,6 +109,11 @@ catalog.cost(model: "anthropic:claude-haiku-4.5", usage: usage, batch: true)
 - OpenAI, Anthropic and Google bill every token in a batch at half the standard price: input, output (thinking
   included), audio, cache reads and writes, and long-context prices.
 - Mistral gives batch requests 50% off on every model, so token-tariff halves every Mistral price, cache reads included.
+- Groq bills every batch token at half the standard price, and its cache discount doesn't stack with batch: a cached
+  token in a batch costs half the input price, not half the cache price.
+- xAI takes 20% off every token type (cached and reasoning included) on `grok-4.7`, `grok-4.6`, `grok-4.5`, `grok-4.3`
+  and the `grok-4.20-0309` models, long-context rates too. Other xAI models have no batch discount, so they give a
+  `Cost` with `batch` set and no total. The list is `ModelInfo.xaiBatchModels`.
 - One exception: on Gemini 2.x, `gemini-3-flash-preview` and `gemini-3.1-pro-preview` (and `gemini-pro-latest`), cache
   reads in a batch cost the standard cache price, since Google doesn't stack the two discounts there. Gemini 3.1
   Flash-Lite, 3.5 Flash-Lite, 3.6/3.8 Flash and Gemini 4 halve cache reads too.
@@ -122,7 +128,8 @@ catalog.cost(model: "anthropic:claude-haiku-4.5", usage: usage, batch: true)
   ids like `openai/gpt-4o` are priced as the first party.
 - Batch calls run at the standard tier, so a batch call that also asks for a mode or a non-standard service tier
   (`mode: "fast"`, `serviceTier: "flex"`) gives no total either.
-- `cost.batch` is true when the call was priced as a batch call. The factors are in `ModelInfo.batchFactors`.
+- `cost.batch` is true when the call was priced as a batch call. The factors are in `ModelInfo.batchFactors` and
+  `ModelInfo.xaiBatchModels`.
 
 ## Context window
 
