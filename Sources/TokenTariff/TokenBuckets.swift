@@ -97,8 +97,18 @@ public struct TokenBuckets: Sendable, Equatable, Codable {
             // xAI counts reasoning apart from completion_tokens, and total_tokens then adds up all three.
             let separate = n(u, "total_tokens") == Self.add(Self.add(prompt, completion), reasoning)
             output = separate ? completion : max(0, completion - reasoning)
+            let audioIn = n(pd, "audio_tokens") ?? 0
+            // Mistral (Voxtral) counts input audio apart from prompt_tokens, and cached_tokens never holds audio.
+            // prompt_audio_seconds is Mistral's own field; total_tokens adding up all three says the same.
+            if audioIn > 0,
+                u.has("prompt_audio_seconds") || n(u, "total_tokens") == Self.add(Self.add(prompt, completion), audioIn)
+            {
+                input = min(Self.maxCount, Self.add(input, audioIn))
+                setAudio(input: audioIn, output: n(cd, "audio_tokens") ?? 0)
+                return
+            }
             // Chat usage doesn't say whether cached tokens were audio, so audio is taken as uncached.
-            setAudio(input: n(pd, "audio_tokens") ?? 0, output: n(cd, "audio_tokens") ?? 0)
+            setAudio(input: audioIn, output: n(cd, "audio_tokens") ?? 0)
             return
         }
 

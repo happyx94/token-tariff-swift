@@ -32,6 +32,34 @@ final class UsageTests: XCTestCase {
         XCTAssertEqual(b.outputAudio, 40)
     }
 
+    func testMistralChatAudioApartFromPrompt() throws {
+        // Mistral's UsageInfo: prompt_tokens does not count audio, prompt_tokens_details.audio_tokens does,
+        // and cached_tokens never holds audio.
+        let b = try buckets(#"""
+            {"prompt_tokens": 50, "completion_tokens": 40, "total_tokens": 890, "prompt_audio_seconds": 60,
+             "prompt_tokens_details": {"cached_tokens": 20, "audio_tokens": 800}}
+            """#)
+        XCTAssertEqual(b, TokenBuckets(input: 830, output: 40, cacheRead: 20, inputAudio: 800))
+    }
+
+    func testMistralChatAudioSecondsAlone() throws {
+        let b = try buckets(#"""
+            {"prompt_tokens": 10, "completion_tokens": 5, "prompt_audio_seconds": 3,
+             "prompt_tokens_details": {"audio_tokens": 40}}
+            """#)
+        XCTAssertEqual(b, TokenBuckets(input: 50, output: 5, inputAudio: 40))
+    }
+
+    func testMistralChatTotalTokensAlone() throws {
+        let b = try buckets(#"""
+            {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 55, "prompt_tokens_details": {"audio_tokens": 40}}
+            """#)
+        XCTAssertEqual(b, TokenBuckets(input: 50, output: 5, inputAudio: 40))
+        // A text-only Mistral call is read as before.
+        let text = try buckets(#"{"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15, "prompt_audio_seconds": null}"#)
+        XCTAssertEqual(text, TokenBuckets(input: 10, output: 5))
+    }
+
     func testDeepSeekCacheHit() throws {
         let b = try buckets(#"{"prompt_tokens": 500, "completion_tokens": 10, "prompt_cache_hit_tokens": 400}"#)
         XCTAssertEqual(b, TokenBuckets(input: 100, output: 10, cacheRead: 400))
