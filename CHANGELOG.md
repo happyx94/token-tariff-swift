@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## 0.3.5
 
 - Fix: audio input in raw Mistral chat completions usage was undercounted. Mistral's API reference says
   `prompt_tokens` does not count audio and `prompt_tokens_details.audio_tokens` does, but audio was read as part of
