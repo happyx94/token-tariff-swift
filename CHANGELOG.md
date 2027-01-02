@@ -1,5 +1,10 @@
 # Changelog
 
+## Unreleased
+
+- Tests: 39 usage examples from 11 providers' docs, checked against the buckets `TokenBuckets` reads. Tests ported
+  from token-tariff#18 by @am2rican5. All 39 match the TypeScript results.
+
 ## 0.7.2
 
 - Azure: batch calls on GPT-5.1 with `region: "apac"` now get a total. The Azure retail price list (read 2027-01-02)
