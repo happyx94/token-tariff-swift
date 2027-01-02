@@ -47,6 +47,15 @@ final class BatchProvidersTests: XCTestCase {
                 provider: "moonshotai-cn", model: "kimi-k3.1-pro",
                 pricing: Pricing(input: 2, output: 10, cacheRead: 0.2)),
             ModelInfo(
+                provider: "moonshotai", model: "kimi-k2.7-code",
+                pricing: Pricing(input: 0.95, output: 4, cacheRead: 0.19)),
+            ModelInfo(
+                provider: "moonshotai", model: "kimi-k2.6",
+                pricing: Pricing(input: 0.95, output: 4, cacheRead: 0.16)),
+            ModelInfo(
+                provider: "moonshotai-cn", model: "kimi-k2.6",
+                pricing: Pricing(input: 0.95, output: 4, cacheRead: 0.16)),
+            ModelInfo(
                 provider: "alibaba-cn", model: "qwen3.7-max",
                 pricing: Pricing(input: 2.5, output: 7.5, cacheRead: 0.5, cacheWrite: 3.125)),
             ModelInfo(provider: "scaleway", model: "some-model", pricing: Pricing(input: 0.9, output: 0.9)),
@@ -136,6 +145,30 @@ final class BatchProvidersTests: XCTestCase {
                 .totalUSD, 7.2)
     }
 
+    // platform.kimi.ai/docs/pricing/batch, read 2027-01-02: K2.7 Code and K2.6 at $0.57 in, $2.40 out, cache hits
+    // $0.114 and $0.10, no cache write price.
+    func testMoonshotKimiK2() throws {
+        let usage = TokenBuckets(input: million, output: million, cacheRead: million)
+        let code = try XCTUnwrap(catalog.cost(model: "moonshotai:kimi-k2.7-code", usage: usage, batch: true))
+        close(code.inputUSD, 0.57)
+        close(code.outputUSD, 2.4)
+        close(code.cacheReadUSD, 0.114)
+        let k26 = try XCTUnwrap(catalog.cost(model: "moonshotai:kimi-k2.6", usage: usage, batch: true))
+        close(k26.inputUSD, 0.57)
+        close(k26.outputUSD, 2.4)
+        // Listed as $0.10, not 60% of $0.16.
+        close(k26.cacheReadUSD, 0.1)
+        noTotal(catalog.cost(model: "moonshotai:kimi-k2.6", usage: TokenBuckets(input: million, cacheWrite: 1), batch: true))
+        noTotal(
+            catalog.cost(model: "moonshotai:kimi-k2.7-code", usage: TokenBuckets(input: million, cacheWrite: 1), batch: true))
+        close(
+            catalog.cost(model: "moonshotai-cn:kimi-k2.6", usage: TokenBuckets(input: million, cacheRead: million), batch: true)?
+                .totalUSD, 0.57 + 0.096)
+        close(
+            catalog.cost(model: "moonshotai:kimi-k2.6", usage: TokenBuckets(input: million, cacheRead: million, cacheWrite: million))?
+                .totalUSD, 0.95 + 0.16 + 0.95)
+    }
+
     func testScalewayHalf() {
         close(
             catalog.cost(model: "scaleway:some-model", usage: TokenBuckets(input: million, output: million), batch: true)?
@@ -146,6 +179,6 @@ final class BatchProvidersTests: XCTestCase {
         XCTAssertEqual(ModelInfo.azureOpenAIBatchModels.count, 17)
         XCTAssertEqual(ModelInfo.alibabaBatchModels["alibaba"]?.count, 5)
         XCTAssertEqual(ModelInfo.alibabaBatchModels["alibaba-cn"]?.count, 24)
-        XCTAssertEqual(ModelInfo.moonshotBatchModels, ["kimi-k3", "kimi-k3.1-pro"])
+        XCTAssertEqual(ModelInfo.moonshotBatchModels, ["kimi-k3", "kimi-k3.1-pro", "kimi-k2.7-code", "kimi-k2.6"])
     }
 }

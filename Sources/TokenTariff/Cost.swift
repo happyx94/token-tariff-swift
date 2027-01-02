@@ -288,8 +288,12 @@ extension ModelInfo {
     ]
 
     /// Kimi models with a batch price on Moonshot's API (`moonshotai`, `moonshotai-cn`). Moonshot's BatchJob pricing
-    /// page bills batch inference at 60% of the standard price, cache hits and writes included.
-    public static let moonshotBatchModels: Set<String> = ["kimi-k3", "kimi-k3.1-pro"]
+    /// page bills batch inference at 60% of the standard price, cache hits and writes included. It also lists the
+    /// deprecated K2 models kimi-k2.7-code and kimi-k2.6, with no cache write price.
+    public static let moonshotBatchModels: Set<String> = ["kimi-k3", "kimi-k3.1-pro", "kimi-k2.7-code", "kimi-k2.6"]
+
+    /// Kimi K2 models on the batch page, which lists no batch cache write price for them.
+    static let moonshotBatchNoWrite: Set<String> = ["kimi-k2.7-code", "kimi-k2.6"]
 
     private var normalizedModel: String { model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
 
@@ -371,6 +375,9 @@ extension ModelInfo {
                 || (longContext && Self.azureBatchNoTier.contains(id))
         }
         if Self.alibabaBatchModels[provider] != nil { return cache }
+        if provider == "moonshotai" || provider == "moonshotai-cn" {
+            return usage.cacheWrite > 0 && Self.moonshotBatchNoWrite.contains(normalizedModel)
+        }
         if bedrockClaude != nil { return cache || longContext }
         guard let family = vertexClaude else { return false }
         return longContext || (cache && Self.vertexClaudeBatchNoCache.contains(family))
@@ -380,6 +387,9 @@ extension ModelInfo {
     /// Vertex only says the discounts stack on Gemini 3 and later "for supported models", so the models Google's own
     /// API lists as not stacking get no batch cache price there.
     func batchCacheReadFactor(_ factor: Double) -> Double? {
+        // Moonshot's batch page lists $0.10 for a Kimi K2.6 cache hit, not 60% of the standard $0.16 ($0.096):
+        // follow the listed price.
+        if provider == "moonshotai" && normalizedModel == "kimi-k2.6" { return 0.625 }
         let vertex = isVertexGeminiText
         guard provider == "google" || vertex else { return factor }
         let id = geminiID
@@ -407,7 +417,7 @@ extension ModelInfo {
     /// in ``batchFactors``, at half price for Gemini on Vertex and the Claude models in ``bedrockClaudeBatchModels`` and
     /// ``vertexClaudeBatchModels``, or 20% off for the xAI models in ``xaiBatchModels``. The models in
     /// ``azureOpenAIBatchModels`` and ``alibabaBatchModels`` are halved, and the Kimi models in ``moonshotBatchModels``
-    /// get 40% off. A Vertex Gemini batch call with
+    /// get 40% off (a Kimi K2 batch call with cache writes gives no total). A Vertex Gemini batch call with
     /// cache writes gives no total, since Vertex lists no batch cache write price, and so does a Bedrock Claude batch
     /// call with cache tokens. A provider
     /// with no factor, or a batch call that also asks for a mode or a non-standard service tier, gives a ``Cost`` with

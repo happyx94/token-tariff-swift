@@ -116,7 +116,7 @@ catalog.cost(model: "anthropic:claude-opus-5-5", usage: usage, mode: "fast")
 OpenAI's Batch API, Anthropic's Message Batches, Gemini's Batch Mode, Mistral's, Groq's and Scaleway's Batch APIs and
 Gemini batch inference on Vertex bill half the list price, as do Claude batch inference on Bedrock and Vertex, Azure
 OpenAI's Global and Data Zone Batch and Alibaba Cloud Model Studio's batch inference for some models. xAI's Batch API
-takes 20% off some Grok models, and Moonshot's 40% off Kimi K3 and K3.1 Pro. Pass `batch: true` for those calls:
+takes 20% off some Grok models, and Moonshot's 40% off Kimi K3, K3.1 Pro and the deprecated K2.7 Code and K2.6. Pass `batch: true` for those calls:
 
 ```swift
 catalog.cost(model: "anthropic:claude-haiku-4.5", usage: usage, batch: true)
@@ -151,7 +151,9 @@ catalog.cost(model: "anthropic:claude-haiku-4.5", usage: usage, batch: true)
   the real-time price for the models in `ModelInfo.alibabaBatchModels`, which differ by region. Batch doesn't support
   context cache, so a batch call with cache tokens gives no total.
 - Moonshot (`moonshotai`, `moonshotai-cn`): batch inference costs 60% of the standard price, cache hits and writes
-  included, on `kimi-k3` and `kimi-k3.1-pro` (`ModelInfo.moonshotBatchModels`).
+  included, on `kimi-k3` and `kimi-k3.1-pro`, and on the deprecated `kimi-k2.7-code` and `kimi-k2.6`, whose batch
+  cache hits follow the listed prices ($0.114 and $0.10) and whose cache writes give no total
+  (`ModelInfo.moonshotBatchModels`).
 - Scaleway (`scaleway`): Batches API requests are billed 50% off its standard model prices.
 - Other providers (non-Claude models on Bedrock, other hosts, gateways) run their own batch products with their own
   prices. For those you get a `Cost` with `batch` set and `totalUSD` nil, not a guess. That holds when an Azure or
