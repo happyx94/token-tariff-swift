@@ -270,6 +270,12 @@ extension ModelInfo {
     /// global.
     static let azureBatchRegionFactors: Set<Double> = [1, 1.1]
 
+    /// Azure batch models with an APAC Data Zone batch meter. The retail price list (read 2027-01-02, Japan East,
+    /// Australia East, Southeast Asia and the other APAC regions) has "GPT 5.1 Batch inp/opt/cd inp Dz" at
+    /// $0.75 / $6.00 / $0.075 per 1M, 1.2x the global batch meters. GPT-5.2, GPT-5.4 nano and GPT-5.5 have APAC Data
+    /// Zone standard meters but no batch ones, so an APAC batch call on them still gives no total.
+    static let azureBatchAPACModels: Set<String> = ["gpt-5.1"]
+
     /// Azure batch models with no batch meter past their long-context threshold.
     static let azureBatchNoTier: Set<String> = ["gpt-5.4", "gpt-5.4-pro"]
 
@@ -434,12 +440,12 @@ extension ModelInfo {
     ) -> Cost? {
         let factors = matchingFactors(at: at, region: region, isHoliday: isHoliday)
         guard let c = listCost(usage, mode: mode, serviceTier: serviceTier, batch: batch) else { return nil }
-        // Azure's batch meters are checked only for global and Data Zone (1.1x) prices: other regional rates give
-        // no total.
-        if provider == "azure", c.batch == true, c.totalUSD != nil, let f = factors,
-            !Self.azureBatchRegionFactors.contains((f.input * 1e9).rounded() / 1e9)
-        {
-            return Cost(batch: true)
+        // Azure's batch meters are checked for global, US/EU Data Zone (1.1x) and, on GPT-5.1, APAC Data Zone (1.2x)
+        // prices: other regional rates give no total.
+        if provider == "azure", c.batch == true, c.totalUSD != nil, let f = factors {
+            let rf = (f.input * 1e9).rounded() / 1e9
+            let apacOK = rf == 1.2 && Self.azureBatchAPACModels.contains(model.lowercased())
+            if !Self.azureBatchRegionFactors.contains(rf) && !apacOK { return Cost(batch: true) }
         }
         return c.applying(factors)
     }

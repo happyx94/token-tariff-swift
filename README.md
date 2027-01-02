@@ -145,7 +145,8 @@ catalog.cost(model: "anthropic:claude-haiku-4.5", usage: usage, batch: true)
   price list has batch meters at half price for the models in `ModelInfo.azureOpenAIBatchModels` (GPT-5: $0.625 input,
   $0.0625 cached, $5 output). GPT-4.1, GPT-4o and older models have no batch cache meter, and GPT-5.4 lists $0.13 for
   cached batch input (not half of $0.25) and no long-context batch meter, so those calls give no total. Pass `region`
-  for the Data Zone price, as for standard calls; an APAC region gives no total, since no APAC batch meter was checked.
+  for the Data Zone price, as for standard calls. `apac` is priced for GPT-5.1, the one batch model with an APAC Data
+  Zone batch meter (1.2x global: $0.75 input, $0.075 cached, $6 output), and gives no total for the others.
   Other Azure models, such as GPT-5.6, have no batch price.
 - Alibaba Cloud Model Studio (`alibaba` for Singapore, `alibaba-cn` for Beijing): batch input and output cost 50% of
   the real-time price for the models in `ModelInfo.alibabaBatchModels`, which differ by region. Batch doesn't support

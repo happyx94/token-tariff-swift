@@ -1,5 +1,12 @@
 # Changelog
 
+## 0.7.2
+
+- Azure: batch calls on GPT-5.1 with `region: "apac"` now get a total. The Azure retail price list (read 2027-01-02)
+  has APAC Data Zone batch meters for GPT-5.1 in every APAC region at $0.75 input, $0.075 cached and $6 output per 1M
+  tokens, 1.2x the global batch meters. GPT-5.2, GPT-5.4 nano and GPT-5.5 have APAC Data Zone standard meters but no
+  batch ones, so an APAC batch call on them still gives no total. Same change as token-tariff 0.14.2.
+
 ## 0.7.1
 
 - Moonshot: batch pricing for the Kimi K2 models `kimi-k2.7-code` and `kimi-k2.6`, which gave a `Cost` with `batch` set

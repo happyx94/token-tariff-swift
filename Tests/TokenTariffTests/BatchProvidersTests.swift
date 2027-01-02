@@ -19,6 +19,9 @@ final class BatchProvidersTests: XCTestCase {
         return Catalog(models: [
             ModelInfo(provider: "azure", model: "gpt-5", pricing: Pricing(input: 1.25, output: 10, cacheRead: 0.125)),
             ModelInfo(
+                provider: "azure", model: "gpt-5.1",
+                pricing: Pricing(input: 1.25, output: 10, cacheRead: 0.125, multipliers: us)),
+            ModelInfo(
                 provider: "azure", model: "gpt-5.5",
                 pricing: Pricing(
                     input: 5, output: 30, cacheRead: 0.5,
@@ -94,9 +97,23 @@ final class BatchProvidersTests: XCTestCase {
             catalog.cost(model: "azure:gpt-5.5", usage: TokenBuckets(input: 300_000), batch: true, region: "us"))
         close(dz.totalUSD, 1.65)
         XCTAssertEqual(dz.multiplier, 1.1)
-        // No APAC batch meter was checked, so the 1.2x APAC rate gives no total in a batch.
+        // GPT-5.5 has an APAC Data Zone standard meter but no APAC batch meter, so an APAC batch call gives no total.
         noTotal(catalog.cost(model: "azure:gpt-5.5", usage: TokenBuckets(input: 1000), batch: true, region: "apac"))
         close(catalog.cost(model: "azure:gpt-5.5", usage: TokenBuckets(input: 100_000), region: "apac")?.totalUSD, 0.6)
+    }
+
+    // GPT-5.1 APAC Data Zone batch meters: $0.75 input, $0.075 cached, $6 output (1.2x global batch). US Data Zone
+    // batch: $0.6875 / $0.06875 / $5.50. APAC Data Zone standard: $1.50 / $0.15 / $12.
+    func testAzureAPACDataZoneGPT51() throws {
+        let usage = TokenBuckets(input: million, output: million, cacheRead: million)
+        let c = try XCTUnwrap(catalog.cost(model: "azure:gpt-5.1", usage: usage, batch: true, region: "apac"))
+        close(c.inputUSD, 0.75)
+        close(c.cacheReadUSD, 0.075)
+        close(c.outputUSD, 6)
+        XCTAssertEqual(c.multiplier, 1.2)
+        close(catalog.cost(model: "azure:gpt-5.1", usage: usage, batch: true, region: "us")?.totalUSD, 0.6875 + 0.06875 + 5.5)
+        close(catalog.cost(model: "azure:gpt-5.1", usage: usage, batch: true)?.totalUSD, 0.625 + 0.0625 + 5)
+        close(catalog.cost(model: "azure:gpt-5.1", usage: usage, region: "apac")?.totalUSD, 1.5 + 0.15 + 12)
     }
 
     // GPT-4.1 batch: $1 / $4, no cached meter. GPT-5.4 cached batch is $0.13, not half of $0.25.
