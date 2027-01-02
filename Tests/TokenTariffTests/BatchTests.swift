@@ -171,7 +171,7 @@ final class BatchTests: XCTestCase {
     }
 
     func testFactors() {
-        XCTAssertEqual(ModelInfo.batchFactors.keys.sorted(), ["anthropic", "google", "groq", "mistral", "openai"])
+        XCTAssertEqual(ModelInfo.batchFactors.keys.sorted(), ["anthropic", "google", "groq", "mistral", "openai", "scaleway"])
         for p in ["openai", "anthropic", "google", "mistral", "groq"] { XCTAssertEqual(ModelInfo.batchFactors[p], 0.5, p) }
         XCTAssertNil(ModelInfo.batchFactors["xai"])
     }

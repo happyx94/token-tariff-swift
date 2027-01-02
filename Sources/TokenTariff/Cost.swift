@@ -189,11 +189,12 @@ extension ModelInfo {
     /// On `google`, cache reads on Gemini 2.x, gemini-3-flash-preview and gemini-3.1-pro-preview keep the standard
     /// cache price.
     /// Groq bills every batch token at half the standard price, and its cache discount doesn't stack, so a cached
-    /// token in a batch costs half the input price.
+    /// token in a batch costs half the input price. Scaleway bills Batches API requests at 50% off its standard model
+    /// prices.
     /// Gemini on Vertex (`google-vertex`) is halved too, and xAI takes 20% off the models in ``xaiBatchModels``.
     /// Neither is listed here, since both providers also serve models with other batch prices or none.
     public static let batchFactors: [String: Double] = [
-        "openai": 0.5, "anthropic": 0.5, "google": 0.5, "mistral": 0.5, "groq": 0.5,
+        "openai": 0.5, "anthropic": 0.5, "google": 0.5, "mistral": 0.5, "groq": 0.5, "scaleway": 0.5,
     ]
 
     /// xAI models with a batch discount: 20% off every token type, cached and reasoning tokens included. xAI's
@@ -249,6 +250,49 @@ extension ModelInfo {
     /// Vertex Claude models that Google lists batch input and output prices for, but no batch cache prices.
     static let vertexClaudeBatchNoCache: Set<String> = ["claude-sonnet-5"]
 
+    /// Azure OpenAI models with a batch price. Microsoft's deployment types page puts Global Batch and Data Zone
+    /// Batch at 50% less than Global Standard, and the Azure retail price list (read 2027-01-02) has batch meters for
+    /// these at half the Global Standard price. Other Azure models have no batch price.
+    public static let azureOpenAIBatchModels: Set<String> = [
+        "gpt-3.5-turbo-0125", "gpt-4-turbo", "gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "gpt-4.1-nano",
+        "gpt-5", "gpt-5-mini", "gpt-5-nano", "gpt-5.1", "gpt-5.2", "gpt-5.4", "gpt-5.4-mini", "gpt-5.4-nano",
+        "gpt-5.4-pro", "gpt-5.5",
+    ]
+
+    /// Azure batch models with no half-price batch cache meter: GPT-4.1, GPT-4o and older list none, and GPT-5.4
+    /// lists $0.13, not half of $0.25. A batch call with cache reads on these gives no total.
+    static let azureBatchNoCache: Set<String> = [
+        "gpt-3.5-turbo-0125", "gpt-4-turbo", "gpt-4o", "gpt-4o-mini", "gpt-4.1", "gpt-4.1-mini", "gpt-4.1-nano",
+        "gpt-5.4", "gpt-5.4-pro",
+    ]
+
+    /// Region factors an Azure batch call is priced at: global (1) and Data Zone (1.1), whose batch meters are 1.1x
+    /// global.
+    static let azureBatchRegionFactors: Set<Double> = [1, 1.1]
+
+    /// Azure batch models with no batch meter past their long-context threshold.
+    static let azureBatchNoTier: Set<String> = ["gpt-5.4", "gpt-5.4-pro"]
+
+    /// Qwen models with batch inference on Alibaba Cloud Model Studio, by provider id: `alibaba` is Singapore
+    /// (international), `alibaba-cn` is Beijing. Alibaba's batch inference page prices input and output at 50% of the
+    /// real-time price, and says batch doesn't support context cache, so a batch call with cache tokens gives no total.
+    public static let alibabaBatchModels: [String: Set<String>] = [
+        "alibaba": ["qwen3.8-max", "qwen-max", "qwen3.7-plus", "qwen-plus", "qwen-flash"],
+        "alibaba-cn": [
+            "qwen4-max", "qwen3.8-max", "qwen3.7-max", "qwen-max", "qwen-max-latest", "qwen3.7-plus", "qwen3.6-plus",
+            "qwen3.5-plus", "qwen-plus", "qwen-plus-latest", "qwen3.8-flash", "qwen3.7-flash", "qwen3.6-flash",
+            "qwen3.5-flash", "qwen-flash", "qwen3-vl-plus", "qwen-vl-max-latest", "qwen-vl-plus-latest", "qwen-vl-ocr",
+            "qwen3.8-omni-flash", "qwen3.5-omni-plus", "qwen3.5-omni-flash", "qwen3.7-text-embedding",
+            "text-embedding-v4",
+        ],
+    ]
+
+    /// Kimi models with a batch price on Moonshot's API (`moonshotai`, `moonshotai-cn`). Moonshot's BatchJob pricing
+    /// page bills batch inference at 60% of the standard price, cache hits and writes included.
+    public static let moonshotBatchModels: Set<String> = ["kimi-k3", "kimi-k3.1-pro"]
+
+    private var normalizedModel: String { model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased() }
+
     /// A Claude family name: `claude-` followed by lowercase letters, digits and dashes, not ending in a dash.
     private static func claudeFamily(_ s: Substring) -> String? {
         guard s.hasPrefix("claude-"), s.count > "claude-".count, !s.hasSuffix("-"),
@@ -303,10 +347,17 @@ extension ModelInfo {
         }
         if let family = bedrockClaude { return Self.bedrockClaudeBatchModels.contains(family) ? 0.5 : nil }
         if let family = vertexClaude { return Self.vertexClaudeBatchModels.contains(family) ? 0.5 : nil }
+        if provider == "azure" { return Self.azureOpenAIBatchModels.contains(normalizedModel) ? 0.5 : nil }
+        if let ids = Self.alibabaBatchModels[provider] { return ids.contains(normalizedModel) ? 0.5 : nil }
+        if provider == "moonshotai" || provider == "moonshotai-cn" {
+            return Self.moonshotBatchModels.contains(normalizedModel) ? 0.6 : nil
+        }
         return isVertexGeminiText ? 0.5 : nil
     }
 
-    /// A batch call with no listed price for its cache tokens or context length: Bedrock lists no batch cache prices,
+    /// A batch call with no listed price for its cache tokens or context length. Azure has no half-price batch cache
+    /// meter for the models in ``azureBatchNoCache`` and no long-context batch meter for GPT-5.4, and Alibaba's batch
+    /// inference doesn't support context cache. For Claude: Bedrock lists no batch cache prices,
     /// Google lists none for Claude Sonnet 5 on Vertex, and neither lists a batch price past a long-context tier
     /// (Google's Vertex Claude batch rows cover only the first one, such as Claude Haiku 5.5 up to 100K input
     /// tokens), so any active tier gives no total.
@@ -314,6 +365,12 @@ extension ModelInfo {
         let cache = usage.cacheRead > 0 || usage.cacheWrite > 0
         let prompt = usage.promptTokens
         let longContext = (pricing?.tiers ?? []).contains { prompt > $0.above }
+        if provider == "azure" {
+            let id = normalizedModel
+            return (usage.cacheRead > 0 && Self.azureBatchNoCache.contains(id))
+                || (longContext && Self.azureBatchNoTier.contains(id))
+        }
+        if Self.alibabaBatchModels[provider] != nil { return cache }
         if bedrockClaude != nil { return cache || longContext }
         guard let family = vertexClaude else { return false }
         return longContext || (cache && Self.vertexClaudeBatchNoCache.contains(family))
@@ -348,7 +405,9 @@ extension ModelInfo {
     ///
     /// Pass `batch: true` for a call made through the provider's batch API. It is priced with the provider's factor
     /// in ``batchFactors``, at half price for Gemini on Vertex and the Claude models in ``bedrockClaudeBatchModels`` and
-    /// ``vertexClaudeBatchModels``, or 20% off for the xAI models in ``xaiBatchModels``. A Vertex Gemini batch call with
+    /// ``vertexClaudeBatchModels``, or 20% off for the xAI models in ``xaiBatchModels``. The models in
+    /// ``azureOpenAIBatchModels`` and ``alibabaBatchModels`` are halved, and the Kimi models in ``moonshotBatchModels``
+    /// get 40% off. A Vertex Gemini batch call with
     /// cache writes gives no total, since Vertex lists no batch cache write price, and so does a Bedrock Claude batch
     /// call with cache tokens. A provider
     /// with no factor, or a batch call that also asks for a mode or a non-standard service tier, gives a ``Cost`` with
@@ -364,7 +423,15 @@ extension ModelInfo {
         region: String? = nil, isHoliday: (@Sendable (String, Date) -> Bool)? = nil
     ) -> Cost? {
         let factors = matchingFactors(at: at, region: region, isHoliday: isHoliday)
-        return listCost(usage, mode: mode, serviceTier: serviceTier, batch: batch)?.applying(factors)
+        guard let c = listCost(usage, mode: mode, serviceTier: serviceTier, batch: batch) else { return nil }
+        // Azure's batch meters are checked only for global and Data Zone (1.1x) prices: other regional rates give
+        // no total.
+        if provider == "azure", c.batch == true, c.totalUSD != nil, let f = factors,
+            !Self.azureBatchRegionFactors.contains((f.input * 1e9).rounded() / 1e9)
+        {
+            return Cost(batch: true)
+        }
+        return c.applying(factors)
     }
 
     func listCost(_ usage: TokenBuckets, mode: String?, serviceTier: String?, batch: Bool) -> Cost? {

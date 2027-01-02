@@ -1,5 +1,28 @@
 # Changelog
 
+## 0.7.0
+
+- Batch pricing for Azure OpenAI, Alibaba Cloud Model Studio, Moonshot and Scaleway, which gave a `Cost` with `batch`
+  set and no total before.
+- Azure: Microsoft's deployment types page puts Global Batch and Data Zone Batch at 50% less than Global Standard. The
+  Azure retail price list (read 2027-01-02) has batch meters at half price for GPT-3.5 Turbo 0125, GPT-4 Turbo,
+  GPT-4o, GPT-4o mini, GPT-4.1 (and mini, nano), GPT-5 (and mini, nano), GPT-5.1, GPT-5.2, GPT-5.4 (and mini, nano,
+  pro) and GPT-5.5, long context included (GPT-5: $0.625 input, $0.0625 cached, $5 output; GPT-5.5 above 272K: $5 /
+  $0.50 / $22.50). GPT-4.1, GPT-4o and older list no batch cache meter, and GPT-5.4 lists $0.13 cached (not half of
+  $0.25) and no long-context batch meter, so those calls give no total. Data Zone batch meters are 1.1x the global
+  ones, which `region` already applies; an Azure batch call with the APAC rate gives no total, since no APAC batch
+  meter was checked. The list is `ModelInfo.azureOpenAIBatchModels`.
+- Alibaba: the batch inference page (read 2027-01-02) prices batch input and output at 50% of real time and says batch
+  doesn't support context cache. The models differ by region: five in Singapore (`alibaba`) and 24 in Beijing
+  (`alibaba-cn`). A batch call with cache tokens gives no total. The lists are `ModelInfo.alibabaBatchModels`.
+- Moonshot: the batch pricing page (updated 2026-11-12) bills batch inference at 60% of the standard price, and the
+  platform changelog lists kimi-k3 and kimi-k3.1-pro. Every token type is priced at 60% for those (Kimi K3: $1.80
+  input, $0.18 cache hit, $9 output), on `moonshotai` and `moonshotai-cn`. The list is `ModelInfo.moonshotBatchModels`.
+- Scaleway: its organization quotas page says Batches API requests are billed 50% off standard model prices.
+  `ModelInfo.batchFactors` gains `scaleway`.
+- README: the batch section now covers Claude on Bedrock and Vertex, added in 0.6.1.
+- Ported from token-tariff 0.14.0.
+
 ## 0.6.1
 
 - Batch pricing for Claude on Bedrock and Vertex, which gave a `Cost` with `batch` set and no total before. The AWS
