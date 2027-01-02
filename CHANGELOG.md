@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Gemini 4 cache writes cost 1.25x the input price. From 2027-01-12 Google bills cache writes on all Gemini 4 models on
+  the Gemini API at 1.25x the service tier's base input rate (pricing and context caching pages, read 2026-12-31).
+  Until then they cost the input price. This applies to Gemini 4 models on `google`, in every service tier, and to
+  Neon, Hydrogen, Helium and Titanium on `google-vertex`, where Vertex lists the same write price from the same date. Carbon and Argon on Vertex list no write price and keep the input price. Batch calls are left out,
+  since Google's batch jobs keep free implicit caching with no write charge for now. A write price listed in the data
+  still wins. Same as token-tariff on npm.
 - Tests: 39 usage examples from 11 providers' docs, checked against the buckets `TokenBuckets` reads. Tests ported
   from token-tariff#18 by @am2rican5. All 39 match the TypeScript results.
 

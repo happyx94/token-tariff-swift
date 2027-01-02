@@ -86,6 +86,8 @@ provider.
 - Prices are USD per million tokens, from models.dev.
 - Reasoning tokens use the output price unless the model lists a reasoning price.
 - Cache reads and writes use the input price when no cache price is listed.
+- Gemini 4 cache writes cost 1.25x the tier's input price when no write price is listed (`google`, plus the models
+  Vertex lists a write price for). Batch calls keep the batch input price.
 - 1h cache writes (Anthropic) cost 2x input and 12h writes (OpenAI) 2.5x input, unless set in `Pricing`.
 - Long-context tiers (like GPT-5.6 above 272K) price the whole call once the prompt passes the threshold.
 - Audio uses the audio price when listed. Audio counts are part of input and output, not added to them.

@@ -90,7 +90,10 @@ extension Pricing {
     /// - A long-context tier applies to the whole call once prompt tokens pass its threshold.
     /// - Audio uses the audio prices when listed, else the text prices. Under a tier with no audio price,
     ///   audio is never priced below that tier's text price.
-    public func cost(_ usage: TokenBuckets) -> Cost {
+    public func cost(_ usage: TokenBuckets) -> Cost { cost(usage, writeFactor: 1) }
+
+    /// `cost(_:)` with cache writes that list no price billed at `writeFactor` times the input price.
+    func cost(_ usage: TokenBuckets, writeFactor: Double) -> Cost {
         let b = usage
         let prompt = b.promptTokens
         let t = tiers.filter { prompt > $0.above }.max { $0.above < $1.above }
@@ -98,7 +101,7 @@ extension Pricing {
         let output = t?.output ?? self.output
         let reasoningRate = t?.reasoning ?? reasoning ?? output
         let cacheReadRate = t?.cacheRead ?? cacheRead ?? input
-        let cacheWriteRate = t?.cacheWrite ?? cacheWrite ?? input
+        let cacheWriteRate = t?.cacheWrite ?? cacheWrite ?? input.map { $0 * writeFactor }
         let write1hRate = t?.cacheWrite1h ?? cacheWrite1h ?? input.map { $0 * 2 }
         // Models before GPT-5.6 list no write price and have no extra write charge.
         let listsWrite = (t?.cacheWrite ?? cacheWrite) != nil
@@ -348,6 +351,25 @@ extension ModelInfo {
         return Self.claudeFamily(family)
     }
 
+    /// Gemini models on Vertex that list a cache write price (1.25x input) from Jan 12, 2027. Carbon and Argon list
+    /// none there.
+    static let vertexPaidWrites: Set<String> = [
+        "gemini-4-neon", "gemini-4-neon-cyber-permissive", "gemini-4-hydrogen", "gemini-helium",
+        "gemini-helium-cyber-permissive", "gemini-titanium",
+    ]
+
+    /// Whether cache writes with no listed price cost 1.25x the input price. From Jan 12, 2027 Google bills cache
+    /// writes on all Gemini 4 models on the Gemini API at 1.25x the service tier's base input rate. Vertex lists the
+    /// same write price for the models in ``vertexPaidWrites``. Batch jobs are left out: they keep free implicit
+    /// caching with no write charge for now.
+    var paysGeminiWrites: Bool {
+        if provider == "google" {
+            let id = geminiID
+            return id == "gemini-4" || id.hasPrefix("gemini-4-") || id.hasPrefix("gemini-4.")
+        }
+        return provider == "google-vertex" && Self.vertexPaidWrites.contains(geminiID)
+    }
+
     /// The batch factor for this model, or nil when there is no batch price for it.
     var batchFactor: Double? {
         if let f = Self.batchFactors[provider] { return f }
@@ -429,6 +451,9 @@ extension ModelInfo {
     /// with no factor, or a batch call that also asks for a mode or a non-standard service tier, gives a ``Cost`` with
     /// ``Cost/batch`` set (plus ``Cost/mode`` when it resolved) and no total.
     ///
+    /// Gemini 4 cache writes with no listed price cost 1.25x the input price outside a batch (Google's rule from
+    /// Jan 12, 2027).
+    ///
     /// Pass `at` (when the call was made) and `region` to apply the model's ``multipliers``, such as DeepSeek's peak
     /// hours or a regional surcharge, on top of mode and batch prices. Without them the cost is the list price, which
     /// for DeepSeek is the off-peak rate. There is no holiday calendar: a DeepSeek call at a weekday peak hour on a
@@ -458,6 +483,8 @@ extension ModelInfo {
             }
         }
         let factor = batch ? batchFactor : nil
+        // Gemini 4 bills writes at 1.25x the tier's input price, except in a batch (see `paysGeminiWrites`).
+        let writeFactor = factor == nil && paysGeminiWrites ? 1.25 : 1
         func batched(_ c: Cost, _ priced: Pricing) -> Cost {
             guard let factor else { return c }
             // Vertex lists no batch cache write price, and doesn't say whether cache reads stack on some models.
@@ -484,10 +511,10 @@ extension ModelInfo {
             b.batch = true
             return b
         }
-        guard let r else { return pricing.map { batched($0.cost(usage), $0) } }
+        guard let r else { return pricing.map { batched($0.cost(usage, writeFactor: writeFactor), $0) } }
         guard let listed = r.mode.pricing else { return Cost(mode: r.name) }
         let priced = Self.modePricing(listed, base: pricing)
-        var c = priced.cost(usage)
+        var c = priced.cost(usage, writeFactor: writeFactor)
         c.mode = r.name
         return batched(c, priced)
     }
