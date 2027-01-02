@@ -228,6 +228,72 @@ extension ModelInfo {
         return !["image", "embedding", "banana", "live", "tts", "transcribe"].contains { id.contains($0) }
     }
 
+    /// Claude models with a batch price on Bedrock, by family. The AWS price list for Bedrock (published 2026-12-22)
+    /// has batch input and output prices for these at half the on-demand price, global and regional alike, and no
+    /// batch cache prices. Other Claude models on Bedrock have no batch price.
+    public static let bedrockClaudeBatchModels: Set<String> = [
+        "claude-haiku-4-5", "claude-sonnet-4-5", "claude-sonnet-4-6", "claude-sonnet-5-6",
+        "claude-opus-4-5", "claude-opus-4-6", "claude-opus-5", "claude-opus-5-6",
+    ]
+
+    /// Claude models with a batch price on Vertex, by family. Google's partner model pricing page lists batch prices
+    /// for these at half the standard price, cache writes and hits included. Claude Opus 5.5 is left out: Google lists
+    /// its batch input and output at $2.50 and $12.50, not half of $4 and $20, while Anthropic's rate card lists $2
+    /// and $10.
+    public static let vertexClaudeBatchModels: Set<String> = [
+        "claude-haiku-4-5", "claude-haiku-5-5", "claude-sonnet-4-6", "claude-sonnet-5", "claude-sonnet-5-5",
+        "claude-sonnet-5-6", "claude-opus-4-5", "claude-opus-4-6", "claude-opus-4-7", "claude-opus-4-8",
+        "claude-opus-5", "claude-opus-5-6", "claude-fable-5", "claude-fable-5-1", "claude-fable-5-2",
+    ]
+
+    /// Vertex Claude models that Google lists batch input and output prices for, but no batch cache prices.
+    static let vertexClaudeBatchNoCache: Set<String> = ["claude-sonnet-5"]
+
+    /// A Claude family name: `claude-` followed by lowercase letters, digits and dashes, not ending in a dash.
+    private static func claudeFamily(_ s: Substring) -> String? {
+        guard s.hasPrefix("claude-"), s.count > "claude-".count, !s.hasSuffix("-"),
+            s.allSatisfy({ ("a"..."z").contains($0) || ("0"..."9").contains($0) || $0 == "-" })
+        else { return nil }
+        return String(s)
+    }
+
+    /// A Bedrock model id's Claude family (`us.anthropic.claude-opus-4-6-v1` is `claude-opus-4-6`), or nil.
+    var bedrockClaude: String? {
+        guard provider == "amazon-bedrock" else { return nil }
+        var id = Substring(model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
+        // An optional region prefix (us., eu., global., ...), then anthropic.
+        if let dot = id.firstIndex(of: "."), id[..<dot] != "anthropic" {
+            let prefix = id[..<dot]
+            guard (2...6).contains(prefix.count), prefix.allSatisfy({ ("a"..."z").contains($0) }) else { return nil }
+            id = id[id.index(after: dot)...]
+        }
+        guard id.hasPrefix("anthropic.") else { return nil }
+        id = id.dropFirst("anthropic.".count)
+        // A -v1 or -v1:0 version suffix.
+        if let r = id.range(of: "-v", options: .backwards) {
+            let rest = id[r.upperBound...]
+            let parts = rest.split(separator: ":", omittingEmptySubsequences: false)
+            if (1...2).contains(parts.count), parts.allSatisfy({ !$0.isEmpty && $0.allSatisfy(\.isNumber) }) {
+                id = id[..<r.lowerBound]
+            }
+        }
+        // A -YYYYMMDD snapshot date.
+        if id.count > 9, let dash = id.index(id.endIndex, offsetBy: -9, limitedBy: id.startIndex), id[dash] == "-",
+            id[id.index(after: dash)...].allSatisfy(\.isNumber)
+        {
+            id = id[..<dash]
+        }
+        return Self.claudeFamily(id)
+    }
+
+    /// A Vertex model id's Claude family (`claude-opus-5@default` is `claude-opus-5`), or nil.
+    var vertexClaude: String? {
+        guard provider == "google-vertex" || provider == "google-vertex-anthropic" else { return nil }
+        let id = model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased()
+        let family = id.split(separator: "@", maxSplits: 1, omittingEmptySubsequences: false).first ?? ""
+        return Self.claudeFamily(family)
+    }
+
     /// The batch factor for this model, or nil when there is no batch price for it.
     var batchFactor: Double? {
         if let f = Self.batchFactors[provider] { return f }
@@ -235,7 +301,22 @@ extension ModelInfo {
             return Self.xaiBatchModels.contains(model.trimmingCharacters(in: .whitespacesAndNewlines).lowercased())
                 ? 0.8 : nil
         }
+        if let family = bedrockClaude { return Self.bedrockClaudeBatchModels.contains(family) ? 0.5 : nil }
+        if let family = vertexClaude { return Self.vertexClaudeBatchModels.contains(family) ? 0.5 : nil }
         return isVertexGeminiText ? 0.5 : nil
+    }
+
+    /// A batch call with no listed price for its cache tokens or context length: Bedrock lists no batch cache prices,
+    /// Google lists none for Claude Sonnet 5 on Vertex, and neither lists a batch price past a long-context tier
+    /// (Google's Vertex Claude batch rows cover only the first one, such as Claude Haiku 5.5 up to 100K input
+    /// tokens), so any active tier gives no total.
+    func claudeBatchGap(_ usage: TokenBuckets) -> Bool {
+        let cache = usage.cacheRead > 0 || usage.cacheWrite > 0
+        let prompt = usage.promptTokens
+        let longContext = (pricing?.tiers ?? []).contains { prompt > $0.above }
+        if bedrockClaude != nil { return cache || longContext }
+        guard let family = vertexClaude else { return false }
+        return longContext || (cache && Self.vertexClaudeBatchNoCache.contains(family))
     }
 
     /// Batch factor for cache reads: `factor`, or 1 where the discounts don't stack. Nil where the docs don't say:
@@ -266,8 +347,10 @@ extension ModelInfo {
     /// A mode with no listed price gives a ``Cost`` with only ``Cost/mode`` set.
     ///
     /// Pass `batch: true` for a call made through the provider's batch API. It is priced with the provider's factor
-    /// in ``batchFactors``, at half price for Gemini on Vertex, or 20% off for the xAI models in ``xaiBatchModels``.
-    /// A Vertex batch call with cache writes gives no total, since Vertex lists no batch cache write price. A provider
+    /// in ``batchFactors``, at half price for Gemini on Vertex and the Claude models in ``bedrockClaudeBatchModels`` and
+    /// ``vertexClaudeBatchModels``, or 20% off for the xAI models in ``xaiBatchModels``. A Vertex Gemini batch call with
+    /// cache writes gives no total, since Vertex lists no batch cache write price, and so does a Bedrock Claude batch
+    /// call with cache tokens. A provider
     /// with no factor, or a batch call that also asks for a mode or a non-standard service tier, gives a ``Cost`` with
     /// ``Cost/batch`` set (plus ``Cost/mode`` when it resolved) and no total.
     ///
@@ -296,6 +379,7 @@ extension ModelInfo {
             guard let factor else { return c }
             // Vertex lists no batch cache write price, and doesn't say whether cache reads stack on some models.
             if isVertexGeminiText && usage.cacheWrite > 0 { return Cost(mode: c.mode, batch: true) }
+            if claudeBatchGap(usage) { return Cost(mode: c.mode, batch: true) }
             var b = c.scaled(by: factor)
             // With no cache price listed, cache reads cost the input price, so they get the batch cut like input.
             guard let cacheFactor = priced.listsCacheRead(usage) ? batchCacheReadFactor(factor) : factor else {

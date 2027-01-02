@@ -226,8 +226,8 @@ final class BatchTests: XCTestCase {
         // A host that doesn't list the id falls back too.
         XCTAssertEqual(fixture.model("together:claude-haiku-4-5")?.provider, "anthropic")
         XCTAssertEqual(fixture.cost(model: "together:claude-haiku-4-5", usage: u, batch: true), Cost(batch: true))
-        // Claude on Vertex has no batch price.
-        XCTAssertEqual(fixture.cost(model: "vertex-anthropic:claude-haiku-4-5@20251001", usage: u, batch: true), Cost(batch: true))
+        // Claude Haiku 4.5 on Vertex is halved: $1.10 regional list price, $0.55 in a batch.
+        close(fixture.cost(model: "vertex-anthropic:claude-haiku-4-5@20251001", usage: u, batch: true)?.totalUSD, 0.55)
     }
 
     func testCostCodableWithBatch() throws {
@@ -288,7 +288,7 @@ final class BatchTests: XCTestCase {
     func testVertexNonGeminiNotBatchPriced() throws {
         let pricing = Pricing(input: 1, output: 2)
         for model in [
-            "claude-sonnet-5-6@default", "gemini-3.1-flash-image", "gemini-embedding-001", "gemini-nano-banana-2.1",
+            "claude-opus-5-5@default", "claude-opus-4-1@20250805", "gemini-3.1-flash-image", "gemini-embedding-001", "gemini-nano-banana-2.1",
             "meta/llama-4-scout-17b-16e-instruct-maas", "mistral-medium-3",
         ] {
             let m = ModelInfo(provider: "google-vertex", model: model, pricing: pricing)
@@ -302,6 +302,108 @@ final class BatchTests: XCTestCase {
             XCTAssertNil(c?.totalUSD, provider)
             XCTAssertEqual(c?.batch, true, provider)
         }
+    }
+
+    func assertNoTotal(_ c: Cost?, _ message: String = "", file: StaticString = #filePath, line: UInt = #line) {
+        XCTAssertNil(c?.totalUSD, message, file: file, line: line)
+        XCTAssertEqual(c?.batch, true, message, file: file, line: line)
+    }
+
+    func regionRule() throws -> PriceMultiplier {
+        try JSONDecoder().decode(
+            PriceMultiplier.self, from: Data(#"{"when":{"not":{"region":{"equals":"global"}}},"factor":{"text":1.1}}"#.utf8))
+    }
+
+    // AWS price list for Bedrock (AmazonBedrockFoundationModels, us-east-1, published 2026-12-22): batch input and
+    // output at half the on-demand price, global and regional, and no batch cache prices.
+    func testBedrockClaudeBatchPrices() throws {
+        func at(_ model: String, _ input: Double, _ output: Double) -> ModelInfo {
+            ModelInfo(
+                provider: "amazon-bedrock", model: model,
+                pricing: Pricing(input: input, output: output, cacheRead: input / 10, cacheWrite: input * 1.25))
+        }
+        let usage = TokenBuckets(input: million, output: million)
+        // Sonnet 4.6 global: $3 / $15 on demand, $1.50 / $7.50 batch.
+        let g = try XCTUnwrap(at("global.anthropic.claude-sonnet-4-6", 3, 15).cost(usage, batch: true))
+        close(g.inputUSD, 1.5)
+        close(g.outputUSD, 7.5)
+        XCTAssertEqual(g.batch, true)
+        // Sonnet 4.6 regional: $3.30 / $16.50 on demand, $1.65 / $8.25 batch.
+        close(at("us.anthropic.claude-sonnet-4-6", 3.3, 16.5).cost(usage, batch: true)?.totalUSD, 9.9)
+        // Haiku 4.5 global $0.50 / $2.50, Opus 5 regional $2.75 / $13.75, Opus 5.6 global $2 / $10,
+        // Sonnet 5.6 regional $1.10 / $5.50.
+        close(at("global.anthropic.claude-haiku-4-5-20251001-v1:0", 1, 5).cost(usage, batch: true)?.totalUSD, 3)
+        close(at("anthropic.claude-opus-5", 5.5, 27.5).cost(usage, batch: true)?.totalUSD, 16.5)
+        close(at("global.anthropic.claude-opus-5-6", 4, 20).cost(usage, batch: true)?.totalUSD, 12)
+        close(at(" EU.anthropic.claude-sonnet-5-6 ", 2.2, 11).cost(usage, batch: true)?.totalUSD, 6.6)
+        close(at("eu.anthropic.claude-opus-4-6-v1", 5.5, 27.5).cost(TokenBuckets(reasoning: million), batch: true)?.totalUSD, 13.75)
+        // No batch cache price on Bedrock: no total with cache reads or writes.
+        let sonnet = at("global.anthropic.claude-sonnet-4-6", 3, 15)
+        assertNoTotal(sonnet.cost(TokenBuckets(input: million, cacheRead: million), batch: true))
+        assertNoTotal(sonnet.cost(TokenBuckets(input: million, cacheWrite: million), batch: true))
+        // No batch price past a long-context tier.
+        let tiered = ModelInfo(
+            provider: "amazon-bedrock", model: "global.anthropic.claude-sonnet-4-5-20250929-v1:0",
+            pricing: Pricing(input: 3, output: 15, tiers: [PriceTier(above: 200_000, input: 6, output: 22.5)]))
+        assertNoTotal(tiered.cost(TokenBuckets(input: 300_000), batch: true))
+        close(tiered.cost(TokenBuckets(input: 100_000), batch: true)?.totalUSD, 0.15)
+        // No batch SKU for these on Bedrock.
+        for model in [
+            "global.anthropic.claude-opus-5-5", "us.anthropic.claude-opus-4-8", "anthropic.claude-opus-4-7",
+            "global.anthropic.claude-sonnet-5-5", "us.anthropic.claude-sonnet-5", "us.anthropic.claude-haiku-5-5",
+            "global.anthropic.claude-fable-5-2", "us.anthropic.claude-opus-4-1-20250805-v1:0", "claude-opus-5",
+        ] {
+            assertNoTotal(at(model, 4, 20).cost(usage, batch: true), model)
+        }
+        XCTAssertTrue(ModelInfo.bedrockClaudeBatchModels.contains("claude-opus-5"))
+        XCTAssertFalse(ModelInfo.bedrockClaudeBatchModels.contains("claude-opus-5-5"))
+        // A region multiplier still stacks on the batch price.
+        var ruled = sonnet
+        ruled.pricing?.multipliers = [try regionRule()]
+        close(ruled.cost(usage, batch: true, region: "us")?.totalUSD, 9.9)
+    }
+
+    // Google's partner model pricing page (cloud.google.com/model-garden/partner-models/pricing, read 2027-01-02).
+    func testVertexClaudeBatchPrices() throws {
+        func at(_ model: String, _ pricing: Pricing, _ provider: String = "google-vertex") -> ModelInfo {
+            ModelInfo(provider: provider, model: model, pricing: pricing)
+        }
+        let sonnet46 = Pricing(input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75, cacheWrite1h: 6)
+        // Sonnet 4.6: batch $1.50 / $7.50, 5m batch cache write $1.875, 1h $3, batch cache hit $0.15.
+        let r = try XCTUnwrap(
+            at("claude-sonnet-4-6@default", sonnet46).cost(
+                TokenBuckets(input: million, output: million, cacheRead: million, cacheWrite: 2 * million, cacheWrite1h: million),
+                batch: true))
+        close(r.inputUSD, 1.5)
+        close(r.outputUSD, 7.5)
+        close(r.cacheReadUSD, 0.15)
+        close(r.cacheWriteUSD, 1.875 + 3)
+        XCTAssertEqual(r.batch, true)
+        // Opus 5.6 on google-vertex-anthropic: batch $2 / $10, batch cache hit $0.10.
+        close(
+            at("claude-opus-5-6@default", Pricing(input: 4, output: 20, cacheRead: 0.2), "google-vertex-anthropic")
+                .cost(TokenBuckets(input: million, output: million, cacheRead: million), batch: true)?.totalUSD, 12.1)
+        // Haiku 4.5 (@date id): $0.50 / $2.50.
+        close(at("claude-haiku-4-5@20251001", Pricing(input: 1, output: 5)).cost(TokenBuckets(input: million, output: million), batch: true)?.totalUSD, 3)
+        // Haiku 5.5 up to 100K input tokens: $0.05 / $0.25. No batch price listed above 100K.
+        let haiku = at(
+            "claude-haiku-5-5@default", Pricing(input: 0.1, output: 0.5, tiers: [PriceTier(above: 100_000, input: 0.5, output: 2.5)]))
+        close(haiku.cost(TokenBuckets(input: 50_000, output: 10_000), batch: true)?.totalUSD, (50_000 * 0.05 + 10_000 * 0.25) / 1e6)
+        assertNoTotal(haiku.cost(TokenBuckets(input: 150_000, output: 10_000), batch: true))
+        // Sonnet 5: batch $1 / $5, but no batch cache rows.
+        let sonnet5 = at("claude-sonnet-5@default", Pricing(input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5))
+        close(sonnet5.cost(TokenBuckets(input: million, output: million), batch: true)?.totalUSD, 6)
+        assertNoTotal(sonnet5.cost(TokenBuckets(input: million, cacheRead: million), batch: true))
+        // Opus 5.5: Google lists $2.50 / $12.50, Anthropic's rate card $2 / $10. No total.
+        assertNoTotal(at("claude-opus-5-5@default", Pricing(input: 4, output: 20)).cost(TokenBuckets(input: million), batch: true))
+        XCTAssertTrue(ModelInfo.vertexClaudeBatchModels.contains("claude-fable-5-2"))
+        XCTAssertFalse(ModelInfo.vertexClaudeBatchModels.contains("claude-opus-5-5"))
+        // Regional endpoints cost 10% more, batch included: Sonnet 4.6 regional batch $1.65 / $8.25.
+        var ruledPricing = sonnet46
+        ruledPricing.multipliers = [try regionRule()]
+        let ruled = at("claude-sonnet-4-6@default", ruledPricing)
+        close(ruled.cost(TokenBuckets(input: million, output: million), batch: true, region: "us")?.totalUSD, 9.9)
+        close(ruled.cost(TokenBuckets(input: million, output: million), batch: true, region: "global")?.totalUSD, 9)
     }
 
     func testGroqHalvedAndCacheReadsPayBatchInputRate() throws {

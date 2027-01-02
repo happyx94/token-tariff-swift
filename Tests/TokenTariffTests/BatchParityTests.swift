@@ -61,10 +61,11 @@ final class BatchParityTests: XCTestCase {
         // A dash date is the first party's own snapshot id, and a first-party prefix wins over the @date.
         close(catalog.cost(model: "claude-x-20260101", usage: usage, batch: true)?.totalUSD, 2)
         close(catalog.cost(model: "anthropic/claude-x@20260101", usage: usage, batch: true)?.totalUSD, 2)
-        // Claude on Vertex keyed by its @date id has no batch price either.
+        // Claude on Vertex keyed by its @date id resolves to the Vertex entry, which Google halves in a batch.
         let fixture = try Catalog(modelsDevJSON: fixtureData)
+        XCTAssertEqual(fixture.model("claude-haiku-4-5@20251001")?.provider, "google-vertex-anthropic")
         let c = try XCTUnwrap(fixture.cost(model: "claude-haiku-4-5@20251001", usage: usage, batch: true))
-        XCTAssertNil(c.totalUSD)
+        close(c.totalUSD, Double(usage.input) * 1.1 / 1e6 / 2)
         XCTAssertEqual(c.batch, true)
     }
 

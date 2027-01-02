@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.6.1
+
+- Batch pricing for Claude on Bedrock and Vertex, which gave a `Cost` with `batch` set and no total before. The AWS
+  price list for Bedrock (published 2026-12-22) has batch prices for Claude Haiku 4.5, Sonnet 4.5, 4.6 and 5.6, and
+  Opus 4.5, 4.6, 5 and 5.6 at half the on-demand price, global and regional alike (Sonnet 4.6: $1.50 / $7.50 global,
+  $1.65 / $8.25 regional), and no batch cache prices. Those models are halved in a batch; a call with cache tokens, or
+  any other Claude model on Bedrock, still gives no total. Google's partner model pricing page (read 2027-01-02) lists
+  Claude batch prices on Vertex at half the standard price, cache writes and hits included (Sonnet 4.6: $1.50 / $7.50,
+  cache hit $0.15), so those are halved too. Opus 5.5 is left out: Google lists $2.50 / $12.50 for its batch input and
+  output, Anthropic's rate card $2 / $10. Sonnet 5 with cache tokens and calls past a long-context tier (Haiku 5.5
+  above 100K input tokens) give no total, since no batch price is listed for them. Region multipliers stack on top as
+  before. The lists are `ModelInfo.bedrockClaudeBatchModels` and `ModelInfo.vertexClaudeBatchModels`.
+- Ported from token-tariff 0.13.1.
+
 ## 0.6.0
 
 - Peak-hour and regional prices. DeepSeek's Models & Pricing page (read 2027-01-02) lists off-peak rates at half the
