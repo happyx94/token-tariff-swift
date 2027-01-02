@@ -12,7 +12,7 @@ Swift port of the [token-tariff](https://www.npmjs.com/package/token-tariff) npm
 and cost rules.
 
 ```swift
-.package(url: "https://github.com/happyx94/token-tariff-swift", from: "0.5.1")
+.package(url: "https://github.com/happyx94/token-tariff-swift", from: "0.6.0")
 ```
 
 Then add `TokenTariff` to your target. Swift 6.0 or later, macOS 13, iOS 16, tvOS 16, watchOS 9, visionOS 1, Linux
@@ -145,6 +145,30 @@ catalog.cost(model: "anthropic:claude-haiku-4.5", usage: usage, batch: true)
   (`mode: "fast"`, `serviceTier: "flex"`) gives no total either.
 - `cost.batch` is true when the call was priced as a batch call. The factors are in `ModelInfo.batchFactors` and
   `ModelInfo.xaiBatchModels`.
+
+## Peak hours and regions
+
+Some prices depend on when or where a call ran. DeepSeek charges twice its off-peak price on weekdays from 01:00 to
+04:00 and from 06:00 to 10:00 UTC, except on Chinese public holidays. Pass `at` (when the call was made) and `region`
+to price those:
+
+```swift
+catalog.cost(model: "deepseek:deepseek-flash", usage: usage, at: Date())
+// cost.multiplier == 2 at peak hours
+catalog.cost(model: "anthropic:claude-sonnet-5-5", usage: usage, region: "us")
+```
+
+- Without `at` or `region`, nothing changes: you get the list price, which for DeepSeek is the off-peak rate.
+- DeepSeek models get the peak rule with any catalog, including models.dev's v1 API, which has no multipliers. It's
+  `PriceMultiplier.deepseekPeak`.
+- There is no holiday calendar, so a DeepSeek call at a weekday peak hour on a Chinese public holiday is priced at the
+  peak rate. Pass `isHoliday: { country, at in ... }` to say which days are holidays. `country` is `"CN"` for DeepSeek,
+  and `at` is the exact call time, so check the date in China's time zone (Asia/Shanghai).
+- Other time and region rules (Anthropic's 1.1x for US-only inference, regional endpoint surcharges) come from
+  models.dev's v2 API (`cost.multipliers`), when the catalog you decode has them. They're in `pricing.multipliers`.
+  Batch and service tier multipliers aren't used, since `batch` and the model's modes price those already.
+- Multipliers stack on mode and batch prices. `cost.multiplier` is the total divided by the total without them, set only
+  when one changed the cost.
 
 ## Context window
 

@@ -49,11 +49,15 @@ public struct Pricing: Sendable, Equatable, Codable {
     public var outputAudio: Double?
     /// Long-context bands, sorted by `above`.
     public internal(set) var tiers: [PriceTier]
+    /// Price multipliers for the time and region of a call, such as DeepSeek's peak hours. Empty when the catalog
+    /// lists none (models.dev's v1 API leaves them out). See ``PriceMultiplier``.
+    public var multipliers: [PriceMultiplier]
 
     public init(
         input: Double? = nil, output: Double? = nil, cacheRead: Double? = nil, cacheWrite: Double? = nil,
         cacheWrite1h: Double? = nil, cacheWrite12h: Double? = nil, reasoning: Double? = nil,
-        inputAudio: Double? = nil, outputAudio: Double? = nil, tiers: [PriceTier] = []
+        inputAudio: Double? = nil, outputAudio: Double? = nil, tiers: [PriceTier] = [],
+        multipliers: [PriceMultiplier] = []
     ) {
         self.input = input
         self.output = output
@@ -65,6 +69,7 @@ public struct Pricing: Sendable, Equatable, Codable {
         self.inputAudio = inputAudio
         self.outputAudio = outputAudio
         self.tiers = tiers.sorted { $0.above < $1.above }
+        self.multipliers = multipliers
     }
 
     public init(from decoder: any Decoder) throws {
@@ -79,7 +84,8 @@ public struct Pricing: Sendable, Equatable, Codable {
             reasoning: try c.decodeIfPresent(Double.self, forKey: .reasoning),
             inputAudio: try c.decodeIfPresent(Double.self, forKey: .inputAudio),
             outputAudio: try c.decodeIfPresent(Double.self, forKey: .outputAudio),
-            tiers: try c.decodeIfPresent([PriceTier].self, forKey: .tiers) ?? []
+            tiers: try c.decodeIfPresent([PriceTier].self, forKey: .tiers) ?? [],
+            multipliers: try c.decodeIfPresent([PriceMultiplier].self, forKey: .multipliers) ?? []
         )
     }
 }

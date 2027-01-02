@@ -24,8 +24,9 @@ ids. It returns nil when it can't find the model. A provider-qualified id the pr
 the first-party entry; ``Catalog/model(provider:model:)`` looks in one provider only.
 
 Pass `mode` or `serviceTier` to price a call made on a faster or cheaper service tier, such as OpenAI priority
-and flex or Anthropic's fast mode, and `batch: true` for a call made through a batch API. See
-``ModelInfo/cost(_:mode:serviceTier:batch:)``.
+and flex or Anthropic's fast mode, `batch: true` for a call made through a batch API, and `at` or `region` for prices
+that depend on when or where a call ran, such as DeepSeek's peak hours. See
+``ModelInfo/cost(_:mode:serviceTier:batch:at:region:isHoliday:)``.
 
 ## Topics
 
@@ -50,5 +51,6 @@ and flex or Anthropic's fast mode, and `batch: true` for a call made through a b
 
 - ``Pricing``
 - ``PriceTier``
+- ``PriceMultiplier``
 - ``Cost``
 - ``ReportedCost``

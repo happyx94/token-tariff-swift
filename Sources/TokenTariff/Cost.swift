@@ -1,3 +1,5 @@
+import Foundation
+
 /// What a call cost, in USD.
 ///
 /// A field is nil when its tokens have no price. `inputUSD` and `outputUSD` include the audio;
@@ -20,11 +22,14 @@ public struct Cost: Sendable, Equatable, Codable {
     /// there is no batch price for the provider, or the call also asked for a mode or a non-standard service tier
     /// (listed for the model or not), which don't run in a batch.
     public var batch: Bool?
+    /// Set when a price multiplier changed the cost (`at` or `region` matched one, such as DeepSeek's peak hours): the
+    /// total divided by what it would have been without multipliers. 2 for a DeepSeek call at peak hours.
+    public var multiplier: Double?
 
     public init(
         inputUSD: Double? = nil, outputUSD: Double? = nil, reasoningUSD: Double? = nil, cacheReadUSD: Double? = nil,
         cacheWriteUSD: Double? = nil, inputAudioUSD: Double? = nil, outputAudioUSD: Double? = nil, totalUSD: Double? = nil,
-        mode: String? = nil, batch: Bool? = nil
+        mode: String? = nil, batch: Bool? = nil, multiplier: Double? = nil
     ) {
         self.inputUSD = inputUSD
         self.outputUSD = outputUSD
@@ -36,6 +41,7 @@ public struct Cost: Sendable, Equatable, Codable {
         self.totalUSD = totalUSD
         self.mode = mode
         self.batch = batch
+        self.multiplier = multiplier
     }
 
     /// Every priced part times `k`, with the total worked out again.
@@ -264,7 +270,21 @@ extension ModelInfo {
     /// A Vertex batch call with cache writes gives no total, since Vertex lists no batch cache write price. A provider
     /// with no factor, or a batch call that also asks for a mode or a non-standard service tier, gives a ``Cost`` with
     /// ``Cost/batch`` set (plus ``Cost/mode`` when it resolved) and no total.
-    public func cost(_ usage: TokenBuckets, mode: String? = nil, serviceTier: String? = nil, batch: Bool = false) -> Cost? {
+    ///
+    /// Pass `at` (when the call was made) and `region` to apply the model's ``multipliers``, such as DeepSeek's peak
+    /// hours or a regional surcharge, on top of mode and batch prices. Without them the cost is the list price, which
+    /// for DeepSeek is the off-peak rate. There is no holiday calendar: a DeepSeek call at a weekday peak hour on a
+    /// Chinese public holiday is priced at the peak rate unless `isHoliday` returns true for `("CN", at)`.
+    /// ``Cost/multiplier`` says by how much a multiplier changed the total.
+    public func cost(
+        _ usage: TokenBuckets, mode: String? = nil, serviceTier: String? = nil, batch: Bool = false, at: Date? = nil,
+        region: String? = nil, isHoliday: (@Sendable (String, Date) -> Bool)? = nil
+    ) -> Cost? {
+        let factors = matchingFactors(at: at, region: region, isHoliday: isHoliday)
+        return listCost(usage, mode: mode, serviceTier: serviceTier, batch: batch)?.applying(factors)
+    }
+
+    func listCost(_ usage: TokenBuckets, mode: String?, serviceTier: String?, batch: Bool) -> Cost? {
         let r = resolveMode(mode: mode, serviceTier: serviceTier)
         if batch && (pricing != nil || r?.mode.pricing != nil) {
             if batchFactor == nil || Self.asksForTier(mode: mode, serviceTier: serviceTier) {
@@ -336,14 +356,16 @@ extension ModelInfo {
 
 extension Catalog {
     /// The cost of `usage` on a model, or nil when the model is unknown or has no prices.
-    /// `mode`, `serviceTier` and `batch` work as in ``ModelInfo/cost(_:mode:serviceTier:batch:)``.
+    /// `mode`, `serviceTier`, `batch`, `at`, `region` and `isHoliday` work as in
+    /// ``ModelInfo/cost(_:mode:serviceTier:batch:at:region:isHoliday:)``.
     ///
     /// With `batch`, an id that names a provider (`azure:gpt-4o`, `bedrock/...`) but was found under another one
     /// (``model(_:)`` falls back to the first-party entry) gives a ``Cost`` with ``Cost/batch`` set and no total, since
     /// the provider it ran on sets its own batch price. A bare Vertex snapshot id (`claude-sonnet-4-6@20260101`)
     /// counts as Vertex.
     public func cost(
-        model id: String, usage: TokenBuckets, mode: String? = nil, serviceTier: String? = nil, batch: Bool = false
+        model id: String, usage: TokenBuckets, mode: String? = nil, serviceTier: String? = nil, batch: Bool = false,
+        at: Date? = nil, region: String? = nil, isHoliday: (@Sendable (String, Date) -> Bool)? = nil
     ) -> Cost? {
         guard let m = model(id) else { return nil }
         if batch, let asked = requestedProvider(id) ?? Self.vertexSnapshotProvider(id), asked != m.provider,
@@ -352,7 +374,7 @@ extension Catalog {
         {
             return Cost(mode: m.resolveMode(mode: mode, serviceTier: serviceTier)?.name, batch: true)
         }
-        return m.cost(usage, mode: mode, serviceTier: serviceTier, batch: batch)
+        return m.cost(usage, mode: mode, serviceTier: serviceTier, batch: batch, at: at, region: region, isHoliday: isHoliday)
     }
 
     /// A bare Vertex snapshot id ("claude-sonnet-4-6@20260101") ran on Vertex, which sets its own batch price, even

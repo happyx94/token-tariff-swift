@@ -355,6 +355,7 @@ extension Catalog {
             )
         }
         p.tiers = tiers.sorted { $0.above < $1.above }
+        p.multipliers = PriceMultiplier.parse(cost["multipliers"])
         if p == Pricing() { return nil }
         return p
     }

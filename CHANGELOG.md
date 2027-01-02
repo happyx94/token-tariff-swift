@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.6.0
+
+- Peak-hour and regional prices. DeepSeek's Models & Pricing page (read 2027-01-02) lists off-peak rates at half the
+  peak rates, with peak from 01:00 to 04:00 and 06:00 to 10:00 UTC, Monday through Friday, excluding Chinese public
+  holidays. models.dev lists the off-peak rates, so weekday peak calls came out at half their cost. `cost(...)` on
+  `Catalog` and `ModelInfo` takes `at:`, and DeepSeek calls in those hours are priced at the peak rate (for
+  `deepseek-flash`: $0.30 input, $0.006 cache hit, $1.20 output per 1M tokens). Pass `isHoliday:` to mark Chinese
+  public holidays off-peak; without it they count as normal days.
+- `region:` and the time and region multipliers in models.dev's v2 API (`cost.multipliers`) are read when the catalog
+  has them, as `Pricing.multipliers`. Batch and service tier multipliers aren't used, since `batch` and the model's modes
+  price those already. DeepSeek models get the peak rule even without them (`PriceMultiplier.deepseekPeak`).
+- Without `at:` or `region:`, costs are the same as before. `Cost.multiplier` is set when a multiplier changed the cost.
+- Ported from token-tariff 0.13.0.
+
 ## 0.5.1
 
 - Fix: cache writes in Alibaba's OpenAI-compatible chat completions usage were billed at the input price. Qwen models
